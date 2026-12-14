@@ -204,23 +204,64 @@ setInterval(() => {
 // ---------- http ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json; charset=utf-8' };
 
+// ---------- hardening ----------
+const SECURITY_HEADERS = {
+  'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://wcs.pstatic.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://wcs.pstatic.net https://wcs.naver.net; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'permissions-policy': 'geolocation=(), microphone=(), camera=()',
+};
+
+const RATE_LIMIT_PER_MIN = 240;
+const rateBuckets = new Map();
+function isRateLimited(ip) {
+  const now = Date.now();
+  let bucket = rateBuckets.get(ip);
+  if (!bucket || bucket.reset <= now) {
+    bucket = { count: 0, reset: now + 60000 };
+    rateBuckets.set(ip, bucket);
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_LIMIT_PER_MIN;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, bucket] of rateBuckets) {
+    if (bucket.reset <= now) rateBuckets.delete(key);
+  }
+}, 60000).unref();
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+  const isHead = req.method === 'HEAD';
+  const method = isHead ? 'GET' : req.method;
+
+  for (const name of Object.keys(SECURITY_HEADERS)) res.setHeader(name, SECURITY_HEADERS[name]);
+  if (isHead) {
+    const end = res.end.bind(res);
+    res.end = () => end();
+  }
 
   try {
-    if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+    if (p.startsWith('/api/') && isRateLimited(ipOf(req))) {
+      res.setHeader('retry-after', '60');
+      return json(res, 429, { error: 'rate_limited' });
+    }
+
+    if (method === 'GET' && (p === '/' || p === '/index.html')) {
       const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'));
       res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-cache' });
       return res.end(html);
     }
 
-    if (req.method === 'GET' && p === '/healthz') {
+    if (method === 'GET' && p === '/healthz') {
       const c = await pool.query('SELECT COUNT(*) AS c FROM wishes');
       return json(res, 200, { ok: true, stars: Number(c.rows[0].c) });
     }
 
-    if (req.method === 'GET' && p === '/api/stars') {
+    if (method === 'GET' && p === '/api/stars') {
       const limit = Math.min(Number(url.searchParams.get('limit') || 40000), 60000);
       const ip = ipOf(req);
       const maxRow = await pool.query('SELECT COALESCE(MAX(id),0) AS m FROM wishes');
@@ -242,14 +283,14 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (req.method === 'GET' && p === '/api/recent') {
+    if (method === 'GET' && p === '/api/recent') {
       const limit = Math.min(Number(url.searchParams.get('limit') || 6), 20);
       const rows = (await pool.query('SELECT id,priv,text,ts FROM wishes ORDER BY id DESC LIMIT $1', [limit])).rows;
       const items = rows.map((r) => ({ id: r.id, priv: r.priv ? 1 : 0, ts: Number(r.ts), text: r.priv ? null : r.text }));
       return json(res, 200, { items });
     }
 
-    if (req.method === 'GET' && p.startsWith('/api/star/')) {
+    if (method === 'GET' && p.startsWith('/api/star/')) {
       const id = Number(p.slice('/api/star/'.length));
       const found = await pool.query('SELECT * FROM wishes WHERE id=$1', [id]);
       const r = found.rows[0];
@@ -264,7 +305,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (req.method === 'POST' && p === '/api/wish') {
+    if (method === 'POST' && p === '/api/wish') {
       const ip = ipOf(req);
       const body = JSON.parse((await readBody(req, 8192)) || '{}');
       const text = clean(body.text, 140);
@@ -288,7 +329,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 201, { ...payload, remaining: Math.max(0, WISHES_PER_DAY - used - 1) });
     }
 
-    if (req.method === 'POST' && p === '/api/brighten') {
+    if (method === 'POST' && p === '/api/brighten') {
       const ip = ipOf(req);
       const body = JSON.parse((await readBody(req, 4096)) || '{}');
       const id = Number(body.id);
@@ -313,7 +354,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { id, bright: n, on: !had });
     }
 
-    if (req.method === 'POST' && p === '/webhook') {
+    if (method === 'POST' && p === '/webhook') {
       const given = String(req.headers['x-webhook-secret'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
       const a = Buffer.from(given);
       const b = Buffer.from(WEBHOOK_SECRET);
@@ -346,7 +387,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, accepted, dupes, skipped });
     }
 
-    if (req.method === 'GET' && p === '/api/stream') {
+    if (method === 'GET' && p === '/api/stream') {
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-cache, no-transform',
@@ -360,7 +401,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // static
-    if (req.method === 'GET') {
+    if (method === 'GET') {
       const rel = p.replace(/^\/+/, '');
       const file = path.join(ROOT, 'public', rel);
       if (file.startsWith(path.join(ROOT, 'public')) && fs.existsSync(file) && fs.statSync(file).isFile()) {
