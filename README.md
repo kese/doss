@@ -9,7 +9,7 @@
 - `public/favicon.svg` · `apple-touch-icon.png` — 아이콘
 - `Dockerfile`, `docker-compose.yml` — 앱 + PostgreSQL 17
 - `pgdata` 볼륨 — PostgreSQL 데이터 (컨테이너와 분리)
-- Cloudflare Tunnel 은 저장소 밖에서 관리한다. `tunnel2.yml` 의 서비스 주소는 `http://127.0.0.1:8787` 이어야 한다(기존 8790).
+- Cloudflare Tunnel 은 저장소가 아니라 서버에서 관리한다. `/etc/cloudflared/config.yml` 의 ingress 는 `http://127.0.0.1:8787` (doss.im, www.doss.im), 자격증명은 `/etc/cloudflared/creds.json` (root 600).
 
 ## 실행 (Docker)
 
@@ -52,6 +52,7 @@ X-Webhook-Secret: <WEBHOOK_SECRET>
 - `message_id` 유니크. 같은 배치를 다시 보내도 중복은 버린다(재전송 안전).
 - 응답: `{"ok":true,"accepted":N,"dupes":N,"skipped":N}` (빈 텍스트는 skip)
 - 시크릿이 틀리면 `401`.
+- 수집기는 User-Agent를 명시할 것(예: `doss-collector/1.0`). 파이썬·노드 기본 UA는 Cloudflare 봇 차단에 걸려 `403` 이 날 수 있다.
 
 ## API
 
@@ -72,6 +73,26 @@ X-Webhook-Secret: <WEBHOOK_SECRET>
 - 자물쇠 모드 = 나만 보기. 남이 그 별에 호버하면 고정 문구만 보인다
 - 밝기는 모든 접속자에게 SSE로 즉시 반영
 - IP는 `CF-Connecting-IP` → `X-Forwarded-For` → socket 순으로 읽고 `IP_SALT` 로 해시해 저장
+
+## 운영 구조 (2026-12-14 이관 후)
+
+- 공개 진입: Cloudflare → Tunnel `doss-im-sky2` (`58fa2605-d1f3-41ac-926f-fdf277ccb579`) → 이 서버의 `127.0.0.1:8787`
+- 터널 서비스: systemd `cloudflared.service` (enabled, active). 설정 `/etc/cloudflared/config.yml`, 자격증명 `/etc/cloudflared/creds.json` (root 600)
+- 앱 컨테이너: `doss-app-1` (node:24-alpine, `127.0.0.1:8787->8787`)
+- DB 컨테이너: `doss-db-1` (postgres:17-alpine, 포트 미노출)
+- 데이터 볼륨: `doss_pgdata` → `/var/lib/docker/volumes/doss_pgdata/_data`
+- 앱 비밀값: `/home/ubuntu/projects/doss/.env` (600, git 제외)
+
+## 백업
+
+- 스크립트: `/home/ubuntu/.hermes/scripts/doss-db-backup.sh` (pg_dump → gzip, 7일 보관)
+- 타이머: `doss-db-backup.timer` 매일 04:20 KST
+- 경로: `/home/ubuntu/backup/doss-YYYYMMDD.sql.gz` (600)
+- 실패 시에만 텔레그램 알림. 복구 검증은 임시 DB(`doss_verify`)에 복원 후 count 확인.
+
+## 변경 이력
+
+- 2026-12-14: SQLite → PostgreSQL 17 이관, Docker compose 구성. 기존 60,408건(id 보존) + votes 2건 임포트. Cloudflare Tunnel 을 맥(8790)에서 이 서버(8787)로 이전. 일일 백업 추가.
 
 ## 데이터 초기화
 
