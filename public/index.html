@@ -636,14 +636,16 @@
     wsBright.textContent = "같이 빛내기";
     wsCount.textContent = "";
     const cached = cache.get(id);
-    wsText.textContent = cached || SECRET_TEXT;
+    const isSecret = !!pv[i] && !mn[i];
+    // 공개 소원은 비밀 문구를 잠깐 보여주지 않고 바로 내용으로 채운다.
+    wsText.textContent = cached || (isSecret ? SECRET_TEXT : "");
     wishSheet.classList.add("on");
     hideTip();
     if (!cached) {
       try {
         const r = await fetch("/api/star/" + id);
         const j = await r.json();
-        const text = j.priv && !j.mine ? SECRET_TEXT : (j.text || SECRET_TEXT);
+        const text = j.priv && !j.mine ? SECRET_TEXT : (j.text || "");
         cache.set(id, text);
         if (wsId === id) {
           wsText.textContent = text;
@@ -735,7 +737,7 @@
     try {
       const r = await fetch('/api/star/' + id, { headers: { 'accept': 'application/json' } });
       const j = await r.json();
-      const text = j.priv && !j.mine ? SECRET_TEXT : (j.text || SECRET_TEXT);
+      const text = j.priv && !j.mine ? SECRET_TEXT : (j.text || "");
       cache.set(id, text);
       if (tipFor === id) { tipText = text; showTip(); }
     } catch {}
