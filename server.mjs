@@ -1,40 +1,38 @@
-// doss.im sky — zero-dependency Node server (node:sqlite + SSE)
+// doss.im sky — zero-dependency HTTP server + PostgreSQL (pg Pool) + SSE
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 
-// ---------- config ----------
-const cfgPath = path.join(ROOT, 'config.json');
-let cfg;
-if (fs.existsSync(cfgPath)) {
-  cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-} else {
-  cfg = {
-    webhookSecret: crypto.randomBytes(24).toString('hex'),
-    ipSalt: crypto.randomBytes(16).toString('hex'),
-    wishesPerDay: 5,
-  };
-  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+// BIGINT(int8)와 COUNT(*)를 숫자로 받는다(기본값은 문자열).
+pg.types.setTypeParser(20, (value) => Number(value));
+
+// ---------- config (environment only) ----------
+const DATABASE_URL = process.env.DATABASE_URL || '';
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || '';
+const IP_SALT = process.env.IP_SALT || '';
+const WISHES_PER_DAY = Number(process.env.WISHES_PER_DAY || 5);
+const QUOTA_RESET_AT = Number(process.env.QUOTA_RESET_AT || 0);
+
+for (const [name, value] of [['DATABASE_URL', DATABASE_URL], ['WEBHOOK_SECRET', WEBHOOK_SECRET], ['IP_SALT', IP_SALT]]) {
+  if (!value) {
+    console.error(`missing required environment variable: ${name}`);
+    process.exit(1);
+  }
 }
 
 // ---------- db ----------
-const DATA = path.join(ROOT, 'data');
-fs.mkdirSync(DATA, { recursive: true });
-const db = new DatabaseSync(path.join(DATA, 'sky.db'));
-db.exec(`
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA busy_timeout = 5000;
-PRAGMA auto_vacuum = INCREMENTAL;
+const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 10 });
+
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS wishes (
-  id         INTEGER PRIMARY KEY,
+  id         SERIAL PRIMARY KEY,
   src        TEXT NOT NULL,
   message_id TEXT NOT NULL,
   channel    TEXT,
@@ -42,41 +40,38 @@ CREATE TABLE IF NOT EXISTS wishes (
   author     TEXT,
   author_id  TEXT,
   text       TEXT NOT NULL,
-  priv       INTEGER NOT NULL DEFAULT 0,
+  priv       BOOLEAN NOT NULL DEFAULT false,
   ip         TEXT,
   cid        TEXT,
-  ts         INTEGER NOT NULL,
-  x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL,
+  ts         BIGINT NOT NULL,
+  x          DOUBLE PRECISION NOT NULL,
+  y          DOUBLE PRECISION NOT NULL,
+  z          DOUBLE PRECISION NOT NULL,
   bright     INTEGER NOT NULL DEFAULT 0,
   UNIQUE(src, message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_wishes_ts ON wishes(ts);
+CREATE INDEX IF NOT EXISTS idx_wishes_id ON wishes(id);
 CREATE TABLE IF NOT EXISTS votes (
   star INTEGER NOT NULL,
   ip   TEXT NOT NULL,
-  ts   INTEGER NOT NULL,
+  ts   BIGINT NOT NULL,
   PRIMARY KEY (star, ip)
 );
-`);
+`;
 
-const q = {
-  insertWish: db.prepare(`INSERT OR IGNORE INTO wishes
-    (src,message_id,channel,video_id,author,author_id,text,priv,ip,cid,ts,x,y,z)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
-  byId: db.prepare('SELECT * FROM wishes WHERE id = ?'),
-  after: db.prepare('SELECT id,src,priv,ip,cid,x,y,z,bright FROM wishes WHERE id > ? ORDER BY id LIMIT ?'),
-  newest: db.prepare('SELECT id,src,priv,ip,cid,x,y,z,bright FROM wishes WHERE id <= ? ORDER BY id DESC LIMIT ?'),
-  recent: db.prepare('SELECT id,priv,text,ts FROM wishes ORDER BY id DESC LIMIT ?'),
-  maxId: db.prepare('SELECT COALESCE(MAX(id),0) AS m FROM wishes'),
-  count: db.prepare('SELECT COUNT(*) AS c FROM wishes'),
-  countToday: db.prepare(`SELECT COUNT(*) AS c FROM wishes WHERE src='web' AND ip=? AND ts>=?`),
-  vote: db.prepare('INSERT OR IGNORE INTO votes (star,ip,ts) VALUES (?,?,?)'),
-  unvote: db.prepare('DELETE FROM votes WHERE star=? AND ip=?'),
-  votesOf: db.prepare('SELECT COUNT(*) AS c FROM votes WHERE star=?'),
-  hasVote: db.prepare('SELECT 1 AS v FROM votes WHERE star=? AND ip=?'),
-  setBright: db.prepare('UPDATE wishes SET bright=? WHERE id=?'),
-  setPos: db.prepare('UPDATE wishes SET x=?,y=?,z=? WHERE id=?'),
-};
+async function initSchema() {
+  for (let attempt = 1; attempt <= 30; attempt++) {
+    try {
+      await pool.query(SCHEMA);
+      return;
+    } catch (err) {
+      if (attempt === 30) throw err;
+      console.error(`db not ready (attempt ${attempt}): ${err.message}`);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+}
 
 // ---------- helpers ----------
 function ipOf(req) {
@@ -85,7 +80,7 @@ function ipOf(req) {
     (req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
     req.socket.remoteAddress ||
     '';
-  return crypto.createHash('sha256').update(cfg.ipSalt + raw).digest('hex').slice(0, 32);
+  return crypto.createHash('sha256').update(IP_SALT + raw).digest('hex').slice(0, 32);
 }
 
 function dayStartKST() {
@@ -93,6 +88,10 @@ function dayStartKST() {
   const kst = new Date(now.getTime() + 9 * 3600 * 1000);
   const y = kst.getUTCFullYear(), m = kst.getUTCMonth(), d = kst.getUTCDate();
   return Date.UTC(y, m, d) - 9 * 3600 * 1000;
+}
+
+function quotaSince() {
+  return Math.max(dayStartKST(), QUOTA_RESET_AT);
 }
 
 function hash01(i) {
@@ -104,7 +103,7 @@ function hash01(i) {
 }
 
 function place(id, yaw, pitch) {
-  if (typeof yaw === "number" && typeof pitch === "number" && isFinite(yaw) && isFinite(pitch)) {
+  if (typeof yaw === 'number' && typeof pitch === 'number' && isFinite(yaw) && isFinite(pitch)) {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const f = [Math.sin(yaw) * cp, sp, Math.cos(yaw) * cp];
     const r = [Math.cos(yaw), 0, -Math.sin(yaw)];
@@ -156,6 +155,31 @@ function readBody(req, limit = 1 << 20) {
   });
 }
 
+// ---------- queries ----------
+async function insertWish(row) {
+  const inserted = await pool.query(
+    `INSERT INTO wishes (src,message_id,channel,video_id,author,author_id,text,priv,ip,cid,ts,x,y,z)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,0,0)
+     ON CONFLICT (src, message_id) DO NOTHING
+     RETURNING id`,
+    [
+      row.src, row.message_id, row.channel ?? null, row.video_id ?? null,
+      row.author ?? null, row.author_id ?? null, row.text, !!row.priv,
+      row.ip ?? null, row.cid ?? null, row.ts ?? Date.now(),
+    ],
+  );
+  if (inserted.rowCount === 0) return null;
+  const id = inserted.rows[0].id;
+  const p = place(id, row.yaw, row.pitch);
+  await pool.query('UPDATE wishes SET x=$1, y=$2, z=$3 WHERE id=$4', [p.x, p.y, p.z, id]);
+  return { id, ...p };
+}
+
+const starRow = (r, ip) => [
+  r.id, +Number(r.x).toFixed(4), +Number(r.y).toFixed(4), +Number(r.z).toFixed(4),
+  r.bright, r.priv ? 1 : 0, r.priv && r.ip === ip ? 1 : 0,
+];
+
 // ---------- sse ----------
 const clients = new Set();
 function broadcast(event, data) {
@@ -167,22 +191,6 @@ function broadcast(event, data) {
 setInterval(() => {
   for (const res of clients) { try { res.write(': ping\n\n'); } catch { clients.delete(res); } }
 }, 20000).unref();
-
-// ---------- insert ----------
-
-function insertWish(row) {
-  const info = q.insertWish.run(
-    row.src, row.message_id, row.channel ?? null, row.video_id ?? null,
-    row.author ?? null, row.author_id ?? null, row.text, row.priv ? 1 : 0,
-    row.ip ?? null, row.cid ?? null, row.ts ?? Date.now(), 0, 0, 0
-  );
-  if (info.changes === 0) return null;
-  const id = Number(info.lastInsertRowid);
-  const p = place(id, row.yaw, row.pitch);
-  q.setPos.run(p.x, p.y, p.z, id);
-  return { id, ...p };
-}
-
 
 // ---------- http ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json; charset=utf-8' };
@@ -198,72 +206,100 @@ const server = http.createServer(async (req, res) => {
       return res.end(html);
     }
 
-    if (req.method === 'GET' && p === '/healthz') return json(res, 200, { ok: true, stars: q.count.get().c });
+    if (req.method === 'GET' && p === '/healthz') {
+      const c = await pool.query('SELECT COUNT(*) AS c FROM wishes');
+      return json(res, 200, { ok: true, stars: Number(c.rows[0].c) });
+    }
 
     if (req.method === 'GET' && p === '/api/stars') {
       const limit = Math.min(Number(url.searchParams.get('limit') || 40000), 60000);
       const ip = ipOf(req);
-      const max = Number(q.maxId.get().m);
-      const rows = q.newest.all(max, limit).reverse();
-      const stars = rows.map((r) => [
-        r.id, +r.x.toFixed(4), +r.y.toFixed(4), +r.z.toFixed(4),
-        r.bright, r.priv, r.priv && r.ip === ip ? 1 : 0,
-      ]);
-      const since2 = Math.max(dayStartKST(), Number(cfg.quotaResetAt) || 0);
-      const used = q.countToday.get(ip, since2).c;
-      return json(res, 200, { total: q.count.get().c, cursor: max, stars, remaining: Math.max(0, cfg.wishesPerDay - used) });
+      const maxRow = await pool.query('SELECT COALESCE(MAX(id),0) AS m FROM wishes');
+      const max = Number(maxRow.rows[0].m);
+      const rows = (await pool.query(
+        'SELECT id,src,priv,ip,cid,x,y,z,bright FROM wishes WHERE id <= $1 ORDER BY id DESC LIMIT $2',
+        [max, limit],
+      )).rows.reverse();
+      const total = Number((await pool.query('SELECT COUNT(*) AS c FROM wishes')).rows[0].c);
+      const used = Number((await pool.query(
+        "SELECT COUNT(*) AS c FROM wishes WHERE src='web' AND ip=$1 AND ts>=$2",
+        [ip, quotaSince()],
+      )).rows[0].c);
+      return json(res, 200, {
+        total,
+        cursor: max,
+        stars: rows.map((r) => starRow(r, ip)),
+        remaining: Math.max(0, WISHES_PER_DAY - used),
+      });
     }
 
     if (req.method === 'GET' && p === '/api/recent') {
       const limit = Math.min(Number(url.searchParams.get('limit') || 6), 20);
-      const items = q.recent.all(limit).map((r) => ({ id: r.id, priv: r.priv, ts: r.ts, text: r.priv ? null : r.text }));
+      const rows = (await pool.query('SELECT id,priv,text,ts FROM wishes ORDER BY id DESC LIMIT $1', [limit])).rows;
+      const items = rows.map((r) => ({ id: r.id, priv: r.priv ? 1 : 0, ts: Number(r.ts), text: r.priv ? null : r.text }));
       return json(res, 200, { items });
     }
 
     if (req.method === 'GET' && p.startsWith('/api/star/')) {
       const id = Number(p.slice('/api/star/'.length));
-      const r = q.byId.get(id);
+      const found = await pool.query('SELECT * FROM wishes WHERE id=$1', [id]);
+      const r = found.rows[0];
       if (!r) return json(res, 404, { error: 'not found' });
       const ip = ipOf(req);
       const mine = r.ip === ip;
       if (r.priv && !mine) return json(res, 200, { id, priv: 1, mine: 0 });
-      return json(res, 200, { id, priv: r.priv, mine: mine ? 1 : 0, text: r.text, author: r.author || null, bright: r.bright, voted: !!q.hasVote.get(id, ip) });
+      const voted = (await pool.query('SELECT 1 AS v FROM votes WHERE star=$1 AND ip=$2', [id, ip])).rowCount > 0;
+      return json(res, 200, {
+        id, priv: r.priv ? 1 : 0, mine: mine ? 1 : 0, text: r.text,
+        author: r.author || null, bright: r.bright, voted,
+      });
     }
 
     if (req.method === 'POST' && p === '/api/wish') {
       const ip = ipOf(req);
-      const body = JSON.parse(await readBody(req, 8192) || '{}');
+      const body = JSON.parse((await readBody(req, 8192)) || '{}');
       const text = clean(body.text, 140);
       if (!text) return json(res, 400, { error: 'empty' });
-      const since = Math.max(dayStartKST(), Number(cfg.quotaResetAt) || 0);
-      const used = q.countToday.get(ip, since).c;
-      if (used >= cfg.wishesPerDay) return json(res, 429, { error: 'limit', remaining: 0 });
+      const since = quotaSince();
+      const used = Number((await pool.query(
+        "SELECT COUNT(*) AS c FROM wishes WHERE src='web' AND ip=$1 AND ts>=$2",
+        [ip, since],
+      )).rows[0].c);
+      if (used >= WISHES_PER_DAY) return json(res, 429, { error: 'limit', remaining: 0 });
       const cid = clean(body.cid, 64) || null;
-      const out = insertWish({
+      const out = await insertWish({
         src: 'web', message_id: 'w-' + crypto.randomUUID(),
         text, priv: body.priv ? 1 : 0, ip, cid, ts: Date.now(),
         yaw: Number(body.yaw), pitch: Number(body.pitch),
       });
       if (!out) return json(res, 500, { error: 'insert' });
-      const payload = { id: out.id, x: out.x, y: out.y, z: out.z, bright: 0, priv: body.priv ? 1 : 0, mine: 1, total: q.count.get().c };
+      const total = Number((await pool.query('SELECT COUNT(*) AS c FROM wishes')).rows[0].c);
+      const payload = { id: out.id, x: out.x, y: out.y, z: out.z, bright: 0, priv: body.priv ? 1 : 0, mine: 1, total };
       broadcast('star', { ...payload, mine: 0, text: body.priv ? null : text });
-      return json(res, 201, { ...payload, remaining: Math.max(0, cfg.wishesPerDay - used - 1) });
+      return json(res, 201, { ...payload, remaining: Math.max(0, WISHES_PER_DAY - used - 1) });
     }
 
     if (req.method === 'POST' && p === '/api/brighten') {
       const ip = ipOf(req);
-      const body = JSON.parse(await readBody(req, 4096) || '{}');
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
       const id = Number(body.id);
-      const r = q.byId.get(id);
+      const found = await pool.query('SELECT * FROM wishes WHERE id=$1', [id]);
+      const r = found.rows[0];
       if (!r) return json(res, 404, { error: 'not found' });
       if (r.ip === ip) return json(res, 200, { id, bright: r.bright, on: false, self: true });
-      const had = !!q.hasVote.get(id, ip);
+      const had = (await pool.query('SELECT 1 AS v FROM votes WHERE star=$1 AND ip=$2', [id, ip])).rowCount > 0;
       const want = body.on;
-      if (want === true) { if (!had) q.vote.run(id, ip, Date.now()); }
-      else if (want === false) { if (had) q.unvote.run(id, ip); }
-      else if (had) q.unvote.run(id, ip); else q.vote.run(id, ip, Date.now());
-      const n = q.votesOf.get(id).c;
-      q.setBright.run(n, id);
+      if (want === true) {
+        if (!had) await pool.query('INSERT INTO votes (star,ip,ts) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [id, ip, Date.now()]);
+      } else if (want === false) {
+        if (had) await pool.query('DELETE FROM votes WHERE star=$1 AND ip=$2', [id, ip]);
+      } else if (had) {
+        await pool.query('DELETE FROM votes WHERE star=$1 AND ip=$2', [id, ip]);
+      } else {
+        await pool.query('INSERT INTO votes (star,ip,ts) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [id, ip, Date.now()]);
+      }
+      const n = Number((await pool.query('SELECT COUNT(*) AS c FROM votes WHERE star=$1', [id])).rows[0].c);
+      await pool.query('UPDATE wishes SET bright=$1 WHERE id=$2', [n, id]);
       broadcast('bright', { id, bright: n });
       return json(res, 200, { id, bright: n, on: !had });
     }
@@ -271,7 +307,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/webhook') {
       const given = String(req.headers['x-webhook-secret'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
       const a = Buffer.from(given);
-      const b = Buffer.from(cfg.webhookSecret);
+      const b = Buffer.from(WEBHOOK_SECRET);
       const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
       if (!ok) return json(res, 401, { error: 'unauthorized' });
 
@@ -286,7 +322,7 @@ const server = http.createServer(async (req, res) => {
         if (!text) { skipped++; continue; }
         const mid = clean(e.message_id ?? e.id, 120) || ('yt-' + crypto.randomUUID());
         const ts = e.timestamp_usec ? Math.round(Number(e.timestamp_usec) / 1000) : Date.now();
-        const out = insertWish({
+        const out = await insertWish({
           src: 'yt', message_id: mid, channel: e.channel ?? null, video_id: e.video_id ?? null,
           author: clean(e.author_name, 60), author_id: clean(e.author_channel_id, 80),
           text, priv: 0, ts,
@@ -294,7 +330,10 @@ const server = http.createServer(async (req, res) => {
         if (out) { accepted++; fresh.push({ ...out, text, bright: 0, priv: 0, mine: 0 }); }
         else dupes++;
       }
-      if (fresh.length) broadcast('bulk', { stars: fresh, total: q.count.get().c });
+      if (fresh.length) {
+        const total = Number((await pool.query('SELECT COUNT(*) AS c FROM wishes')).rows[0].c);
+        broadcast('bulk', { stars: fresh, total });
+      }
       return json(res, 200, { ok: true, accepted, dupes, skipped });
     }
 
@@ -329,7 +368,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+await initSchema();
 server.listen(PORT, HOST, () => {
   console.log(`sky listening on http://${HOST}:${PORT}`);
-  console.log(`secret file: ${cfgPath}`);
 });
+
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    server.close(() => pool.end().finally(() => process.exit(0)));
+  });
+}

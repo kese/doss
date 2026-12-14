@@ -1,0 +1,11 @@
+.git
+.gitignore
+node_modules
+data
+config.json
+.env
+.env.example
+logs
+run
+bin
+*.log
