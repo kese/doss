@@ -929,6 +929,101 @@
   };
 })();
 </script>
+<!-- 소원 입력 placeholder 예제 타이핑 -->
+<script type="text/javascript">
+(function () {
+  var input = document.getElementById('wish');
+  if (!input) return;
+  var BASE = '소원을 적어보세요';
+  var SAMPLES = [
+    '가족 모두 건강하게 해주세요',
+    '이번 달에 꼭 취직하고 싶어요',
+    '시험에 합격하게 해주세요',
+    '사랑하는 사람과 오래오래',
+    '하고 싶은 일을 시작할 수 있게'
+  ];
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  input.setAttribute('aria-label', BASE);
+  var stopped = false;
+  var timer = 0;
+  var runId = 0;
+
+  function busy() {
+    return document.activeElement === input || !!input.value.trim();
+  }
+
+  function wait(ms) {
+    return new Promise(function (resolve) {
+      var end = Date.now() + ms;
+      (function tick() {
+        if (!stopped && busy()) stop();
+        if (Date.now() >= end) { resolve(); return; }
+        timer = setTimeout(tick, Math.min(100, end - Date.now()));
+      })();
+    });
+  }
+
+  function stop() {
+    if (stopped) { input.placeholder = BASE; return; }
+    stopped = true;
+    runId++;
+    clearTimeout(timer);
+    input.placeholder = BASE;
+  }
+
+  function start() {
+    if (!stopped || busy()) return;
+    stopped = false;
+    run(++runId);
+  }
+
+  async function type(text, id) {
+    for (var i = 1; i <= text.length; i++) {
+      if (stopped || id !== runId) return;
+      input.placeholder = text.slice(0, i);
+      await wait(60);
+      if (stopped || id !== runId) return;
+    }
+  }
+
+  async function erase(text, id) {
+    for (var i = text.length - 1; i >= 0; i--) {
+      if (stopped || id !== runId) return;
+      input.placeholder = text.slice(0, i);
+      await wait(30);
+      if (stopped || id !== runId) return;
+    }
+  }
+
+  async function run(id) {
+    await wait(1200);
+    while (!stopped && id === runId) {
+      for (var k = 0; k < SAMPLES.length; k++) {
+        if (stopped || id !== runId) return;
+        await type(SAMPLES[k], id);
+        if (stopped || id !== runId) return;
+        await wait(1700);
+        if (stopped || id !== runId) return;
+        await erase(SAMPLES[k], id);
+        if (stopped || id !== runId) return;
+        await wait(300);
+      }
+      if (stopped || id !== runId) return;
+      input.placeholder = BASE;
+      await wait(4000);
+    }
+  }
+
+  input.addEventListener('focus', stop);
+  input.addEventListener('input', stop);
+  input.addEventListener('blur', start);
+  // 이벤트를 놓치는 경우를 대비해 0.5초마다 상태를 확인한다.
+  setInterval(function () { if (stopped) start(); }, 500);
+
+  run(++runId);
+})();
+</script>
 <!-- 네이버 웹 로그 분석 (doss.im) -->
 <script type="text/javascript" src="//wcs.pstatic.net/wcslog.js"></script>
 <script type="text/javascript">
