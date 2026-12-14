@@ -82,7 +82,7 @@ X-Webhook-Secret: <WEBHOOK_SECRET>
 - 공개 진입: Cloudflare → Tunnel `doss-im-sky2` (`58fa2605-d1f3-41ac-926f-fdf277ccb579`) → 이 서버의 `127.0.0.1:8787`
 - 터널 서비스: systemd `cloudflared.service` (enabled, active). 설정 `/etc/cloudflared/config.yml`, 자격증명 `/etc/cloudflared/creds.json` (root 600)
 - 앱 컨테이너: `doss-app-1` (node:24-alpine, `127.0.0.1:8787->8787`)
-- DB 컨테이너: `doss-db-1` (postgres:17-alpine, 포트 미노출)
+- DB 컨테이너: `doss-db-1` (postgres:17-alpine). 호스트 loopback `127.0.0.1:5433` → 컨테이너 5432 로만 노출(외부 비공개). SSH 터널로 접속: `ssh -N -L 5433:127.0.0.1:5433 ubuntu@<서버>` 후 DBeaver 에서 `127.0.0.1:5433`, db `sky`, user `sky`
 - 데이터 볼륨: `doss_pgdata` → `/var/lib/docker/volumes/doss_pgdata/_data`
 - 앱 비밀값: `/home/ubuntu/projects/doss/.env` (600, git 제외)
 
