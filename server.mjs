@@ -131,6 +131,15 @@ function clean(s, max = 300) {
   return String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+// 소원으로 보기 어려운 채팅(한 글자, 자모/이모지/기호만, 명령어)은 저장하지 않는다.
+function isWishLike(text) {
+  const s = String(text ?? '').trim();
+  if (s.length < 2) return false;
+  if (!/[0-9A-Za-z가-힣]/.test(s)) return false;
+  if (/^[!/]/.test(s)) return false;
+  return true;
+}
+
 function json(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, {
@@ -319,7 +328,7 @@ const server = http.createServer(async (req, res) => {
       const fresh = [];
       for (const e of list) {
         const text = clean(e.message_text ?? e.text, 300);
-        if (!text) { skipped++; continue; }
+        if (!text || !isWishLike(text)) { skipped++; continue; }
         const mid = clean(e.message_id ?? e.id, 120) || ('yt-' + crypto.randomUUID());
         const ts = e.timestamp_usec ? Math.round(Number(e.timestamp_usec) / 1000) : Date.now();
         const out = await insertWish({
