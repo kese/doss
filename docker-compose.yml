@@ -30,6 +30,8 @@ services:
       QUOTA_RESET_AT: ${QUOTA_RESET_AT:-0}
     ports:
       - "127.0.0.1:8787:8787"
+    volumes:
+      - ./logs:/app/logs
 
 volumes:
   pgdata:

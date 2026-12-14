@@ -73,6 +73,77 @@ async function initSchema() {
   }
 }
 
+// ---------- access log + app-level auto-block ----------
+const ACCESS_LOG = process.env.ACCESS_LOG || '/app/logs/access.log';
+const BLOCK_FILE = process.env.BLOCK_FILE || '/app/logs/ip-blocks.json';
+const SCAN_RE = /(wp-admin|wp-login|\/\.env|\/\.git\/|phpmyadmin|\/\.\.\/|\/etc\/passwd|union\s+select|wrangler\.toml|vercel\.json|serviceaccount\/token|\.aws|\.ssh|\.s3cfg|\.zsh_history)/i;
+const ABUSE_WINDOW_MS = 60 * 60 * 1000;
+const FOURXX_LIMIT = 150;
+const SCAN_LIMIT = 30;
+const BLOCK_MS = 8 * 3600 * 1000;
+const MAX_BLOCK_MS = 7 * 24 * 3600 * 1000;
+
+function clientIp(req) {
+  const raw = req.headers['cf-connecting-ip'] ||
+    String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+    req.socket.remoteAddress || '';
+  return String(raw).replace(/^::ffff:/, '');
+}
+
+function loadBlocks() {
+  try {
+    const data = JSON.parse(fs.readFileSync(BLOCK_FILE, 'utf8'));
+    const now = Date.now();
+    return new Map(Object.entries(data).filter(([, v]) => v && v.until > now));
+  } catch { return new Map(); }
+}
+
+const blockedIp = loadBlocks();
+const abuse = new Map();   // ip -> { hits: [ts], scans: [ts] }
+const blockHistory = new Map(); // ip -> count (recent 7d, loaded lazily from log)
+
+function saveBlocks() {
+  try {
+    fs.mkdirSync(path.dirname(BLOCK_FILE), { recursive: true });
+    fs.writeFileSync(BLOCK_FILE, JSON.stringify(Object.fromEntries(blockedIp)));
+  } catch {}
+}
+
+function logLine(obj) {
+  try {
+    fs.mkdirSync(path.dirname(ACCESS_LOG), { recursive: true });
+    fs.appendFile(ACCESS_LOG, JSON.stringify(obj) + '\n', () => {});
+  } catch {}
+}
+
+function escalateMs(ip) {
+  const prior = blockHistory.get(ip) || 0;
+  blockHistory.set(ip, prior + 1);
+  if (prior === 0) return BLOCK_MS;
+  if (prior === 1) return 24 * 3600 * 1000;
+  if (prior === 2) return 72 * 3600 * 1000;
+  return MAX_BLOCK_MS;
+}
+
+function noteAbuse(ip, status, pathName) {
+  if (!ip || ip === '127.0.0.1' || ip === '::1') return;
+  const now = Date.now();
+  let a = abuse.get(ip);
+  if (!a) { a = { hits: [], scans: [] }; abuse.set(ip, a); }
+  const cut = now - ABUSE_WINDOW_MS;
+  a.hits = a.hits.filter((t) => t > cut);
+  a.scans = a.scans.filter((t) => t > cut);
+  if (status === 400 || status === 403 || status === 404) a.hits.push(now);
+  if (SCAN_RE.test(pathName)) a.scans.push(now);
+  if (a.hits.length >= FOURXX_LIMIT || a.scans.length >= SCAN_LIMIT) {
+    const ms = escalateMs(ip);
+    blockedIp.set(ip, { until: now + ms, sec: Math.round(ms / 1000), reason: a.scans.length >= SCAN_LIMIT ? 'scans' : '4xx' });
+    abuse.delete(ip);
+    saveBlocks();
+    logLine({ t: Math.floor(now / 1000), ev: 'block', ip, sec: Math.round(ms / 1000), reason: a.scans.length >= SCAN_LIMIT ? 'scans' : '4xx' });
+  }
+}
+
 // ---------- helpers ----------
 function ipOf(req) {
   const raw =
@@ -411,7 +482,21 @@ const server = http.createServer(async (req, res) => {
     res.end = () => end();
   }
 
+  const startedAt = Date.now();
+  const rawIp = clientIp(req);
+  res.on('finish', () => {
+    noteAbuse(rawIp, res.statusCode, p);
+    logLine({ t: Math.floor(startedAt / 1000), ip: rawIp, m: req.method, p: p.slice(0, 120), s: res.statusCode, ms: Date.now() - startedAt });
+  });
+
   try {
+    const blockedUntil = blockedIp.get(rawIp)?.until || 0;
+    if (blockedUntil > Date.now() && p !== '/healthz') {
+      const sec = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 1000));
+      res.setHeader('retry-after', String(sec));
+      return json(res, 429, { error: 'blocked', retryAfter: sec });
+    }
+
     if (p.startsWith('/api/') && isRateLimited(ipOf(req))) {
       res.setHeader('retry-after', '60');
       return json(res, 429, { error: 'rate_limited' });

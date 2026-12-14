@@ -93,6 +93,14 @@ X-Webhook-Secret: <WEBHOOK_SECRET>
 - 경로: `/home/ubuntu/backup/doss-YYYYMMDD.sql.gz` (600)
 - 실패 시에만 텔레그램 알림. 복구 검증은 임시 DB(`doss_verify`)에 복원 후 count 확인.
 
+## 감시·자동 차단 (week.im 과 동일한 규칙 기반)
+
+- 앱이 접근 로그를 `logs/access.log` (JSON 라인)에 남기고, 컨테이너 밖으로 `./logs` 볼륨으로 노출
+- 앱 내부 자동 차단: 1시간에 4xx 150건 또는 스캔 경로 30건이면 해당 IP를 8시간 차단(429). 재차단 시 24시간→72시간→7일로 연장, `logs/ip-blocks.json` 에 저장
+- `doss-watch.timer` (5분): 5xx 급증, 스캔 급증, 단일 IP 폭주, SSH 인증 실패, 핵심 파일 변조(FIM), 백업 신선도, 컨테이너/터널 상태, 디스크, healthz 확인 후 텔레그램 알림
+- `doss-watch-deadman.timer` (10분): 감시가 20분 이상 멈추면 경고
+- 상태 파일: `/home/ubuntu/.hermes/state/doss-watch.json`
+
 ## 변경 이력
 
 - 2026-12-14: SQLite → PostgreSQL 17 이관, Docker compose 구성. 기존 60,408건(id 보존) + votes 2건 임포트. Cloudflare Tunnel 을 맥(8790)에서 이 서버(8787)로 이전. 일일 백업 추가.
