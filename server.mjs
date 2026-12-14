@@ -141,6 +141,143 @@ const REACTION_ONLY = new Set([
   '굿', '굿굿', '멋져', '멋지다', '레전드', '대박이다',
 ]);
 
+
+// YouTube 채팅 이모지 shortcode(:red_heart:)를 유니코드로 바꾼다.
+const EMOJI_CODES = {
+  folded_hands: '🙏',
+  red_heart: '❤️',
+  four_leaf_clover: '🍀',
+  sparkles: '✨',
+  green_heart: '💚',
+  pink_heart: '🩷',
+  star: '⭐',
+  two_hearts: '💕',
+  sparkler: '🎇',
+  heart_suit: '♥️',
+  shooting_star: '🌠',
+  dizzy: '💫',
+  glowing_star: '🌟',
+  white_heart: '🤍',
+  light_blue_heart: '🩵',
+  smiling_face_with_heart_eyes: '😍',
+  blue_heart: '💙',
+  sparkling_heart: '💖',
+  loudly_crying_face: '😭',
+  heart_hands: '🫶',
+  purple_heart: '💜',
+  elbowcough: '🤧',
+  growing_heart: '💗',
+  yellow_heart: '💛',
+  clapping_hands: '👏',
+  face_holding_back_tears: '🥹',
+  thanksdoc: '🩺',
+  milky_way: '🌌',
+  orange_heart: '🧡',
+  grinning_face: '😀',
+  smiling_face_with_hearts: '🥰',
+  pleading_face: '🥺',
+  beating_heart: '💓',
+  yougotthis: '💪',
+  thinking_face: '🤔',
+  washhands: '🧼',
+  goodvibes: '✌️',
+  comet: '☄️',
+  thumbs_up: '👍',
+  virtualhug: '🫂',
+  revolving_hearts: '💞',
+  heart_exclamation: '❣️',
+  fire: '🔥',
+  smiling_face_with_smiling_eyes: '😊',
+  cow: '🐮',
+  grinning_squinting_face: '😆',
+  shamrock: '☘️',
+  see_no_evil_monkey: '🙈',
+  smiling_face: '🙂',
+  yt: '▶️',
+  heart_with_arrow: '💘',
+  star_struck: '🤩',
+  red_envelope: '🧧',
+  smiling_face_with_tear: '🥲',
+  soccer_ball: '⚽',
+  nazar_amulet: '🧿',
+  heart_on_fire: '❤️‍🔥',
+  grinning_face_with_smiling_eyes: '😁',
+  panda: '🐼',
+  dog: '🐶',
+  pile_of_poo: '💩',
+  kiwi_fruit: '🥝',
+  waving_hand: '👋',
+  stayhome: '🏠',
+  hundred_points: '💯',
+  face_blowing_a_kiss: '😘',
+  party_popper: '🎉',
+  warning: '⚠️',
+  double_exclamation_mark: '‼️',
+  brown_heart: '🤎',
+  tiger: '🐯',
+  mending_heart: '❤️‍🩹',
+  eyes: '👀',
+  wing: '🪽',
+  grinning_face_with_big_eyes: '😃',
+  blueberries: '🫐',
+  christmas_tree: '🎄',
+  beaming_face_with_smiling_eyes: '😁',
+  chillwcat: '😺',
+  socialdist: '🧍',
+  woman_bowing: '🙇‍♀️',
+  face_with_tears_of_joy: '😂',
+  money_with_wings: '💸',
+  black_heart: '🖤',
+  money_bag: '💰',
+  snowflake: '❄️',
+  money_mouth_face: '🤑',
+  fleur_de_lis: '⚜️',
+  partying_face: '🥳',
+  smiling_face_with_halo: '😇',
+  kiss: '💋',
+  man_genie: '🧞‍♂️',
+  sunflower: '🌻',
+  heart_with_ribbon: '💝',
+  fireworks: '🎆',
+  hand_with_index_finger_and_thumb_crossed: '🫰',
+  baby: '👶',
+  shelterin: '⛺',
+  radioactive: '☢️',
+  slightly_smiling_face: '🙂',
+  smiling_cat_with_heart_eyes: '😻',
+  palm_down_hand: '🫳',
+  confetti_ball: '🎊',
+  rainbow: '🌈',
+  hugging_face: '🤗',
+  raising_hands: '🙌',
+  globe_showing_asia_australia: '🌏',
+  pirate_flag: '🏴‍☠️',
+  lotus: '🪷',
+  wind_chime: '🎐',
+  upside_down_face: '🙃',
+  flexed_biceps: '💪',
+  weary_cat: '🙀',
+  crossed_fingers: '🤞',
+  light_bulb: '💡',
+  squinting_face_with_tongue: '😝',
+  peach: '🍑',
+  red_question_mark: '❓',
+  crescent_moon: '🌙',
+  person_gesturing_ok: '🙆'
+};
+
+function normalizeEmoji(text) {
+  return String(text ?? '')
+    .replace(/:([a-z0-9_]{2,40}):/g, (match, code) => {
+      if (EMOJI_CODES[code]) return EMOJI_CODES[code];
+      // 이름 형태(밑줄 포함 또는 3자 이상)의 알 수 없는 코드는 제거하고, 시간(12:30) 같은 값은 둔다.
+      if (code.includes('_') || code.length >= 3) return '';
+      return match;
+    })
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 // 욕설·비하·혐오·정치 발언은 소원 별하늘에 남기지 않는다(규칙 기반, LLM 미사용).
 const BANNED_PATTERNS = [
   /(?<!수)시발(?!표)/, /씨발/, /씨팔/, /시팔/, /ㅅㅂ/, /ㅆㅂ/, /좆/, /좃/, /지랄/, /병신/, /븅신/,
@@ -338,7 +475,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'POST' && p === '/api/wish') {
       const ip = ipOf(req);
       const body = JSON.parse((await readBody(req, 8192)) || '{}');
-      const text = clean(body.text, 140);
+      const text = normalizeEmoji(clean(body.text, 140));
       if (!text) return json(res, 400, { error: 'empty' });
       if (!isWishLike(text)) return json(res, 400, { error: 'blocked' });
       const since = quotaSince();
@@ -399,7 +536,7 @@ const server = http.createServer(async (req, res) => {
       let accepted = 0, dupes = 0, skipped = 0;
       const fresh = [];
       for (const e of list) {
-        const text = clean(e.message_text ?? e.text, 300);
+        const text = normalizeEmoji(clean(e.message_text ?? e.text, 300));
         if (!text || !isWishLike(text)) { skipped++; continue; }
         const mid = clean(e.message_id ?? e.id, 120) || ('yt-' + crypto.randomUUID());
         const ts = e.timestamp_usec ? Math.round(Number(e.timestamp_usec) / 1000) : Date.now();
