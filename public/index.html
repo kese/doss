@@ -272,6 +272,7 @@
   let yaw = 0.0, pitch = 0.02;
   let fov = 78;
   let vYaw = 0, vPitch = 0;
+  let camTween = null;
 
   const W = () => cv.clientWidth, H = () => cv.clientHeight;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -428,14 +429,23 @@
       if (X2 < -24 || X2 > w + 24 || Y2 < -24 || Y2 > h + 24) { pd[i] = -1; continue; }
       px[i] = X2; py[i] = Y2; pd[i] = zv;
 
+      const freshAt = fresh.get(ids[i]);
+      let freshK = 0;
+      if (freshAt !== undefined) {
+        const age = t - freshAt;
+        if (age >= 0 && age < 1600) { freshK = 1 - age / 1600; flashes.push(X2, Y2, freshK); }
+      }
+
       const r = hash01(ids[i] ^ 0x5bf03635);
       let a = (0.32 + 0.68 * Math.pow(r, 2.2)) * (0.55 + 0.45 * Math.min(1, 1.6 / zv));
+      if (freshK > 0) a = Math.min(1, a + 0.75 * freshK);
+      if (mn[i]) a = Math.min(1, a + 0.35);
       if (Y < 0) a *= 0.5;
       if (b > 0) a = Math.min(1, a + 0.55);
       a = a > 1 ? 1 : a;
 
       const twk = 0.94 + 0.06 * Math.sin(tw * 2.4 + (ids[i] % 89));
-      const size = Math.min(b > 0 ? 16 : 11, Math.max(3.0, 3.0 + r * 4.4) * (1.35 / zv) * (b > 0 ? 1.9 : 1) * twk);
+      const size = Math.min(b > 0 ? 16 : 11, Math.max(3.0, 3.0 + r * 4.4) * (1.35 / zv) * (b > 0 ? 1.9 : 1) * twk) * (1 + 0.9 * freshK) * (mn[i] ? 1.35 : 1);
       const q = Math.min(4, (a * 5) | 0);
       buckets[q].push(X2, Y2, size, r > 0.9 ? 1 : 0);
       count++;
@@ -454,10 +464,24 @@
     ctx.globalAlpha = 1;
     drawn = count;
 
+    for (let j = 0; j < flashes.length; j += 3) {
+      const fx = flashes[j], fy = flashes[j + 1], fk = flashes[j + 2];
+      const radius = 5 + (1 - fk) * 30;
+      ctx.beginPath();
+      ctx.arc(fx, fy, radius, 0, 6.2832);
+      ctx.strokeStyle = 'rgba(255,248,220,' + (0.55 * fk).toFixed(3) + ')';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.globalAlpha = 0.55 * fk;
+      ctx.drawImage(glow, fx - 14, fy - 14, 28, 28);
+      ctx.globalAlpha = 1;
+    }
+    flashes.length = 0;
+
     for (let i = n - 1; i >= 0; i--) {
       const b = br[i];
-      const hero = hash01(ids[i]) > 0.985;
-      if (b <= 0 && !hero && i !== hoverIdx) continue;
+      const hero = hash01(ids[i]) > 0.985 || mn[i] === 1;
+      if (b <= 0 && !hero && i !== hoverIdx && !mn[i]) continue;
       if (pd[i] < 0) continue;
       const boost = 1 + Math.min(b, 24) * 0.06;
       const size = Math.min(74, (b > 0 ? 24 : hero ? 13 : 10) + Math.min(b, 24) * 1.8) * boost * ((f / 700) * (1.3 / Math.max(0.7, pd[i])));
@@ -544,6 +568,11 @@
 
   const pulses = [];
   function pulse(x, y) { pulses.push({ x, y, start: performance.now() }); }
+
+  // 새로 도착한 소원: 잠깐 반짝인 뒤 별로 남는다.
+  const fresh = new Map();
+  function markFresh(id) { fresh.set(id, performance.now()); }
+  const flashes = [];
   function drawPulses(t) {
     for (let i = pulses.length - 1; i >= 0; i--) {
       const p = pulses[i];
@@ -557,13 +586,21 @@
   }
 
   function frame(t) {
-    if (!dragging) {
+    if (camTween) {
+      const k = Math.min(1, (t - camTween.start) / camTween.dur);
+      const e = 0.5 - 0.5 * Math.cos(Math.PI * k);
+      yaw = camTween.fromYaw + camTween.dYaw * e;
+      pitch = camTween.fromPitch + camTween.dPitch * e;
+      vYaw = 0; vPitch = 0;
+      if (k >= 1) camTween = null;
+    } else if (!dragging) {
       yaw += vYaw; pitch += vPitch;
       vYaw *= 0.94; vPitch *= 0.94;
       if (Math.abs(vYaw) < 1e-5) vYaw = 0;
       if (Math.abs(vPitch) < 1e-5) vPitch = 0;
     }
     pitch = Math.max(-1.45, Math.min(1.45, pitch));
+    if (fresh.size) { const cutoff = t - 1600; for (const [id, at] of fresh) { if (at < cutoff) fresh.delete(id); } }
     project(t);
     drawShots(t);
     drawPulses(t);
@@ -860,8 +897,16 @@
       if (r.status === 429) { toast(TOAST_LIMIT); return; }
       const j = await r.json();
       if (!j.id) return;
-      if (indexOfId(j.id) < 0) add(j.id, j.x, j.y, j.z, 0, priv ? 1 : 0, 1);
-      const k = indexOfId(j.id);
+      let kAdd = indexOfId(j.id);
+      if (kAdd < 0) {
+        add(j.id, j.x, j.y, j.z, 0, priv ? 1 : 0, 1);
+        kAdd = indexOfId(j.id);
+      } else {
+        // SSE 로 먼저 들어온 내 별: 내 별 표시와 좌표를 확정한다(컬링으로 사라지는 문제 방지).
+        mn[kAdd] = 1;
+        sx[kAdd] = j.x; sy[kAdd] = j.y; sz[kAdd] = j.z;
+      }
+      const k = kAdd;
       // 별의 3D 좌표를 지금 카메라로 직접 투영해 도착 지점을 정확히 맞춘다
       const cp2 = Math.cos(pitch), sp2 = Math.sin(pitch);
       const fX2 = Math.sin(yaw) * cp2, fY2 = sp2, fZ2 = Math.cos(yaw) * cp2;
@@ -877,6 +922,15 @@
         tx = W() / 2; ty = H() * 0.32;
       }
       shoot(fromX, fromY, tx, ty, priv);
+      // 내 소원이 시야 밖으로 사라지지 않도록 그 별 쪽으로 카메라를 부드럽게 돌린다.
+      {
+        const len = Math.hypot(j.x, j.y, j.z) || 1;
+        const toYaw = Math.atan2(j.x, j.z);
+        const toPitch = Math.max(-1.45, Math.min(1.45, Math.asin(j.y / len)));
+        let dYaw = toYaw - yaw;
+        dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+        camTween = { fromYaw: yaw, fromPitch: pitch, dYaw, dPitch: toPitch - pitch, start: performance.now(), dur: 700 };
+      }
       if (j.total) toastTop(j.total + "번째 소원, 꼭 행복이란 이름으로 돌아올거예요!");
     } catch {} finally { sending = false; }
   }
@@ -907,12 +961,12 @@
   const es = new EventSource('/api/stream');
   es.addEventListener('star', (e) => {
     const j = JSON.parse(e.data);
-    if (indexOfId(j.id) < 0) add(j.id, j.x, j.y, j.z, j.bright || 0, j.priv ? 1 : 0, 0);
+    if (indexOfId(j.id) < 0) { add(j.id, j.x, j.y, j.z, j.bright || 0, j.priv ? 1 : 0, 0); markFresh(j.id); }
     pushFeed({ ts: Date.now(), priv: j.priv, text: j.text });
   });
   es.addEventListener('bulk', (e) => {
     const j = JSON.parse(e.data);
-    for (const s of j.stars) add(s.id, s.x, s.y, s.z, 0, 0, 0);
+    for (const s of j.stars) { add(s.id, s.x, s.y, s.z, 0, 0, 0); markFresh(s.id); }
     if (j.stars.length) { const last = j.stars[j.stars.length - 1]; pushFeed({ ts: Date.now(), priv: 0, text: last.text }); }
   });
   es.addEventListener('bright', (e) => {
@@ -927,6 +981,7 @@
     screenOf: (id) => { const i = indexOfId(id); return i >= 0 && pd[i] > 0 ? { x: px[i], y: py[i], z: pd[i] } : null; },
     sample: () => { for (let i = 0; i < n; i++) if (pd[i] > 0 && !mn[i]) return { id: ids[i], x: px[i], y: py[i] }; return null; },
     view: () => ({ yaw, pitch, fov }),
+    freshCount: () => fresh.size,
     meteor: () => spawnMeteor(performance.now(), { fX: Math.sin(yaw) * Math.cos(pitch), fY: Math.sin(pitch), fZ: Math.cos(yaw) * Math.cos(pitch), rX: Math.cos(yaw), rY: 0, rZ: -Math.sin(yaw), uX: -Math.sin(yaw) * Math.sin(pitch), uY: Math.cos(pitch), uZ: -Math.cos(yaw) * Math.sin(pitch) }),
   };
 })();
