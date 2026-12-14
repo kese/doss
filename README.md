@@ -53,6 +53,7 @@ X-Webhook-Secret: <WEBHOOK_SECRET>
 - 응답: `{"ok":true,"accepted":N,"dupes":N,"skipped":N}` (빈 텍스트는 skip)
 - 시크릿이 틀리면 `401`.
 - 수집기는 User-Agent를 명시할 것(예: `doss-collector/1.0`). 파이썬·노드 기본 UA는 Cloudflare 봇 차단에 걸려 `403` 이 날 수 있다.
+- 소원이 아닌 채팅은 저장하지 않는다: 한 글자, 한글/영문이 없는 메시지(숫자·이모지·기호만), `!`/`/` 명령, 인사말만 있는 메시지, 감탄사만 있는 메시지(`우와`, `대박` 등). 응답의 `skipped` 로 집계된다.
 
 ## API
 

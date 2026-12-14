@@ -132,11 +132,24 @@ function clean(s, max = 300) {
 }
 
 // 소원으로 보기 어려운 채팅(한 글자, 자모/이모지/기호만, 명령어)은 저장하지 않는다.
+const GREETING_ONLY = new Set([
+  '안녕', '안녕하세요', '안녕하세용', '안녕하십니까', '하이', '하잉', 'ㅎㅇ',
+  '반가워', '반가워요', '반갑습니다', '헬로', '헬로우', 'hello', 'hi', '히',
+]);
+const REACTION_ONLY = new Set([
+  '우와', '와', '오', '오오', '와우', '우왕', '대박', '헐', '네', '네네',
+  '굿', '굿굿', '멋져', '멋지다', '레전드', '대박이다',
+]);
+
 function isWishLike(text) {
   const s = String(text ?? '').trim();
   if (s.length < 2) return false;
-  if (!/[0-9A-Za-z가-힣]/.test(s)) return false;
+  // 한글/영문이 하나도 없으면 숫자·이모지·기호만 있는 채팅으로 본다.
+  if (!/[가-힣A-Za-z]/.test(s)) return false;
   if (/^[!/]/.test(s)) return false;
+  const normalized = s.toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
+  if (GREETING_ONLY.has(normalized)) return false;
+  if (REACTION_ONLY.has(normalized)) return false;
   return true;
 }
 
