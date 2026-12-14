@@ -141,6 +141,20 @@ const REACTION_ONLY = new Set([
   '굿', '굿굿', '멋져', '멋지다', '레전드', '대박이다',
 ]);
 
+// 욕설·비하·혐오·정치 발언은 소원 별하늘에 남기지 않는다(규칙 기반, LLM 미사용).
+const BANNED_PATTERNS = [
+  /(?<!수)시발(?!표)/, /씨발/, /씨팔/, /시팔/, /ㅅㅂ/, /ㅆㅂ/, /좆/, /좃/, /지랄/, /병신/, /븅신/,
+  /개새끼/, /미친놈/, /미친년/, /닥쳐/, /꺼져/, /뒤져/, /창녀/, /걸레/, /염병/, /썅/, /좆같/, /개같/, /좃같/,
+  /\bfuck\w*\b/i, /\bshit\w*\b/i, /\bbitch\w*\b/i, /\basshole\b/i, /\bcunt\b/i, /\bpussy\b/i,
+  /\bfaggot\b/i, /\bnigg(?:er|a)\b/i, /\bslut\b/i, /\bwhore\b/i, /\bbastard\b/i, /\bretard\w*\b/i,
+  /짱깨/, /짱개/, /조센징/, /짱꼴라/, /니그로/, /검둥이/, /김치녀/, /김치남/, /일베/,
+  /빨갱이/, /좌빨/, /우빨/, /국짐/, /틀딱/, /급식충/, /맘충/, /된장녀/, /개저씨/, /(?<![가-힣])홍어(?![가-힣])/,
+  /정신병자/, /벙어리/, /절름발이/,
+  /이재명/, /윤석열/, /문재인/, /박근혜/, /김정은/, /트럼프/, /바이든/,
+  /탄핵/, /민주당/, /국민의힘/, /정의당/, /개혁신당/, /좌파/, /우파/,
+  /(?<![가-힣])대선(?![가-힣])/, /(?<![가-힣])총선(?![가-힣])/, /국회의원/,
+];
+
 function isWishLike(text) {
   const s = String(text ?? '').trim();
   if (s.length < 2) return false;
@@ -150,6 +164,9 @@ function isWishLike(text) {
   const normalized = s.toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
   if (GREETING_ONLY.has(normalized)) return false;
   if (REACTION_ONLY.has(normalized)) return false;
+  for (const pattern of BANNED_PATTERNS) {
+    if (pattern.test(s)) return false;
+  }
   return true;
 }
 
@@ -323,6 +340,7 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse((await readBody(req, 8192)) || '{}');
       const text = clean(body.text, 140);
       if (!text) return json(res, 400, { error: 'empty' });
+      if (!isWishLike(text)) return json(res, 400, { error: 'blocked' });
       const since = quotaSince();
       const used = Number((await pool.query(
         "SELECT COUNT(*) AS c FROM wishes WHERE src='web' AND ip=$1 AND ts>=$2",
