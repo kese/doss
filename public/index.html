@@ -1,0 +1,933 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>doss.im</title>
+<meta name="theme-color" content="#04050a">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<style>
+  :root {
+    --bg: #04050a;
+    --ink: #eef1f8;
+    --dim: rgba(238,241,248,.42);
+    --line: rgba(238,241,248,.16);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; height: 100dvh; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); overflow: hidden;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif;
+    letter-spacing: -0.01em;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  canvas.over { cursor: pointer; }
+
+  .bar {
+    position: fixed; left: 50%; bottom: max(34px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    width: min(520px, calc(100vw - 40px));
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 8px 8px 12px;
+    border: 1px solid rgba(255,255,255,.10);
+    border-radius: 999px;
+    background: rgba(247,248,251,.96);
+    box-shadow: 0 16px 46px rgba(0,0,0,.55);
+    transition: background .3s ease, border-color .3s ease, box-shadow .3s ease;
+    z-index: 5;
+  }
+  .bar.private {
+    background: #000;
+    border-color: rgba(238,241,248,.26);
+    box-shadow: 0 18px 50px rgba(0,0,0,.65);
+  }
+  .lock, .send {
+    flex: 0 0 auto; width: 34px; height: 34px; display: grid; place-items: center;
+    border: 0; border-radius: 50%; background: transparent; cursor: pointer;
+    transition: color .2s ease, background .2s ease, opacity .2s ease;
+  }
+  .lock { color: rgba(10,12,18,.42); }
+  .lock:hover { color: rgba(10,12,18,.9); background: rgba(10,12,18,.06); }
+  .bar.private .lock { color: rgba(238,241,248,.55); }
+  .bar.private .lock:hover { color: #fff; background: rgba(255,255,255,.08); }
+  .lock svg, .send svg { width: 17px; height: 17px; display: block; }
+
+  .send { background: #0b0c10; color: #fff; }
+  .send:hover { background: #23262f; }
+
+  .bar.private .send { background: #f7f8fb; color: #0b0c10; }
+  .bar.private .send:hover { background: #dfe3ec; }
+  .send .ico-info { display: none; }
+  .bar.empty .send { background: transparent; color: rgba(10,12,18,.40); }
+  .bar.empty .send:hover { background: rgba(10,12,18,.06); color: rgba(10,12,18,.9); }
+  .bar.empty .send .ico-arrow { display: none; }
+  .bar.empty .send .ico-info { display: block; }
+  .bar.private.empty .send { background: transparent; color: rgba(238,241,248,.50); }
+  .bar.private.empty .send:hover { background: rgba(255,255,255,.08); color: #fff; }
+
+  input {
+    flex: 1 1 auto; min-width: 0; height: 34px;
+    border: 0; outline: 0; background: transparent; color: #0b0c10;
+    font: inherit; font-size: 16px; letter-spacing: inherit;
+  }
+  input::placeholder { color: rgba(10,12,18,.30); }
+  .bar.private input { color: #eef1f8; }
+  .bar.private input::placeholder { color: rgba(238,241,248,.38); }
+
+  .tip {
+    position: fixed; z-index: 6; max-width: 300px; padding: 9px 13px;
+    border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(8,10,16,.9);
+    font-size: 13px; line-height: 1.45; color: rgba(238,241,248,.92);
+    pointer-events: none; opacity: 0; transform: translateY(4px);
+    transition: opacity .16s ease, transform .16s ease;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .tip.on { opacity: 1; transform: translateY(0); }
+
+  .activity {
+    position: fixed; left: 50%; bottom: calc(max(34px, env(safe-area-inset-bottom)) + 70px);
+    transform: translateX(-50%);
+    width: min(560px, calc(100vw - 40px));
+    font-size: 12.5px; color: rgba(238,241,248,.46); font-variant-numeric: tabular-nums;
+    text-align: center; line-height: 1.5; white-space: pre-line;
+    opacity: 0; transition: opacity .5s ease; pointer-events: none; z-index: 4;
+  }
+  .activity.on { opacity: 1; }
+
+
+  .sheet {
+    position: fixed; left: 50%; bottom: calc(max(34px, env(safe-area-inset-bottom)) + 68px);
+    transform: translate(-50%, 6px);
+    width: min(340px, calc(100vw - 32px)); padding: 14px 16px;
+    max-height: 62dvh; overflow-y: auto;
+    border-radius: 14px; border: 1px solid var(--line); background: rgba(8,10,16,.94);
+    color: rgba(238,241,248,.72); font-size: 12.5px; line-height: 1.62; text-align: center;
+    opacity: 0; pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease; z-index: 6;
+  }
+  .sheet.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  .sheet .logo { display: block; width: 88px; height: 88px; border-radius: 20px; margin: 2px auto 14px; }
+  .sheet p { margin: 0; }
+  .sheet p + p { margin-top: 7px; }
+
+  .wish-sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 8;
+    padding: 20px 20px max(26px, calc(18px + env(safe-area-inset-bottom)));
+    max-height: 74dvh; overflow-y: auto;
+    background: rgba(10,12,19,.97); border-top: 1px solid var(--line);
+    border-radius: 20px 20px 0 0;
+    transform: translateY(112%); transition: transform .28s cubic-bezier(.2,.8,.2,1);
+    box-shadow: 0 -20px 60px rgba(0,0,0,.6);
+  }
+  .wish-sheet.on { transform: translateY(0); }
+  .ws-text { margin: 0 0 8px; font-size: 15.5px; line-height: 1.5; color: rgba(238,241,248,.96); }
+  .ws-count { margin: 0 0 18px; font-size: 13px; color: rgba(238,241,248,.55); }
+  .ws-actions { display: flex; gap: 9px; }
+  .ws-actions button {
+    flex: 1 1 0; height: 48px; border: 0; border-radius: 13px; cursor: pointer;
+    font: inherit; font-size: 14.5px; font-weight: 500; letter-spacing: -0.01em;
+  }
+  .ws-bright { background: #f7f8fb; color: #0b0c10; }
+  .ws-bright:active { background: #e2e6ee; }
+  .ws-bright[disabled] { opacity: .38; }
+  .ws-close { background: rgba(238,241,248,.11); color: rgba(238,241,248,.82); }
+  .ws-close:active { background: rgba(238,241,248,.18); }
+
+  .toast {
+    position: fixed; left: 50%; bottom: calc(max(34px, env(safe-area-inset-bottom)) + 112px);
+    transform: translate(-50%, 8px);
+    padding: 10px 16px; border-radius: 999px;
+    background: rgba(8,10,16,.9); border: 1px solid var(--line);
+    color: rgba(238,241,248,.9); font-size: 13px; white-space: nowrap;
+    opacity: 0; pointer-events: none; transition: opacity .3s ease, transform .3s ease;
+    z-index: 7;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .toast.top { top: max(26px, env(safe-area-inset-top)); bottom: auto; transform: translate(-50%, -8px); }
+  .toast.top.on { transform: translate(-50%, 0); }
+  .wish-sheet.on ~ .toast { bottom: calc(max(34px, env(safe-area-inset-bottom)) + 232px); }
+  @media (max-width: 620px) {
+    .toast { bottom: calc(max(34px, env(safe-area-inset-bottom)) + 156px); }
+  }
+  @media (max-width: 480px) { .toast { font-size: 12px; padding: 9px 14px; max-width: calc(100vw - 32px); white-space: normal; text-align: center; } }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+
+<div class="bar" id="bar">
+  <button class="lock" id="lock" type="button" aria-label="나만 보기" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="4.5" y="10.5" width="15" height="10" rx="2.5"></rect>
+      <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"></path>
+      <circle cx="12" cy="15.6" r="1.1" fill="currentColor" stroke="none"></circle>
+    </svg>
+  </button>
+  <input id="wish" type="text" maxlength="140" placeholder="소원을 적어보세요" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+  <button class="send" id="send" type="button" aria-label="사이트 정보">
+    <svg class="ico-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 12h13"></path>
+      <path d="M12.5 6.2 18.5 12l-6 5.8"></path>
+    </svg>
+    <svg class="ico-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.6"></circle><path d="M12 10.9v5.3"></path>
+      <circle cx="12" cy="8.1" r=".95" fill="currentColor" stroke="none"></circle>
+    </svg>
+  </button>
+</div>
+
+<div class="activity" id="activity"></div>
+
+<div class="sheet" id="sheet">
+  <img class="logo" src="/logo-white.png" width="88" height="88" alt="">
+  <p>소원이 이루어졌으면 하는 마음으로 만든 사이트예요.</p>
+  <p>다른 사람의 소원을 보고, 눌러서 같이 응원할 수 있어요.</p>
+  <p>자물쇠를 누르면 나만 볼 수 있는 소원이 돼요.</p>
+  <p>인당 소원은 하루 5개씩 빌 수 있어요.</p>
+</div>
+
+<div class="wish-sheet" id="wishSheet">
+  <p class="ws-text" id="wsText"></p>
+  <p class="ws-count" id="wsCount"></p>
+  <div class="ws-actions">
+    <button class="ws-bright" id="wsBright" type="button">같이 빛내기</button>
+    <button class="ws-close" id="wsClose" type="button">닫기</button>
+  </div>
+</div>
+
+<div class="tip" id="tip"></div>
+<div class="toast" id="toast"></div>
+<div class="toast top" id="toastTop"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const SECRET_TEXT = '해당 소원은 소원자만 알지만 같이 모든 소원을 응원하고 있어요';
+  const TOAST_PRIVATE = '해당 소원은 나만 알고 있지만 반드시 이뤄질거예요';
+  const TOAST_PUBLIC = '다들 내 소원을 볼 수 있어요.';
+  const TOAST_LIMIT = '오늘 소원은 다 남겼어요.';
+
+  const cv = document.getElementById('sky');
+  const ctx = cv.getContext('2d', { alpha: false });
+  const bar = document.getElementById('bar');
+  const input = document.getElementById('wish');
+  const lockBtn = document.getElementById('lock');
+  const sendBtn = document.getElementById('send');
+  const tip = document.getElementById('tip');
+  const toastEl = document.getElementById('toast');
+  const toastTopEl = document.getElementById('toastTop');
+  const activityEl = document.getElementById('activity');
+  const sheetEl = document.getElementById('sheet');
+  const wishSheet = document.getElementById('wishSheet');
+  const wsText = document.getElementById('wsText');
+  const wsBright = document.getElementById('wsBright');
+  const wsCount = document.getElementById('wsCount');
+  const wsClose = document.getElementById('wsClose');
+
+  const cid = (() => {
+    try {
+      let v = localStorage.getItem('sky.cid');
+      if (!v) { v = 'c-' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('sky.cid', v); }
+      return v;
+    } catch { return 'c-anon'; }
+  })();
+
+  // ---------- star store ----------
+  let n = 0, cap = 60000;
+  let sx = new Float32Array(cap), sy = new Float32Array(cap), sz = new Float32Array(cap);
+  let br = new Uint8Array(cap), pv = new Uint8Array(cap), mn = new Uint8Array(cap), ids = new Int32Array(cap);
+  let px = new Float32Array(cap), py = new Float32Array(cap), pd = new Float32Array(cap);
+  let drawn = 0;
+
+  function ensure(nNeed) {
+    if (nNeed <= cap) return;
+    let next = cap;
+    while (next < nNeed) next *= 2;
+    const grow = (A, T) => { const B = new T(next); B.set(A); return B; };
+    sx = grow(sx, Float32Array); sy = grow(sy, Float32Array); sz = grow(sz, Float32Array);
+    px = grow(px, Float32Array); py = grow(py, Float32Array); pd = grow(pd, Float32Array);
+    br = grow(br, Uint8Array); pv = grow(pv, Uint8Array); mn = grow(mn, Uint8Array); ids = grow(ids, Int32Array);
+    cap = next;
+  }
+
+  function add(id, x, y, z, bright, priv, mine) {
+    ensure(n + 1);
+    ids[n] = id; sx[n] = x; sy[n] = y; sz[n] = z;
+    br[n] = Math.min(255, bright | 0); pv[n] = priv ? 1 : 0; mn[n] = mine ? 1 : 0;
+    n++;
+  }
+
+  function indexOfId(id) {
+    for (let i = n - 1; i >= 0 && i > n - 4000; i--) if (ids[i] === id) return i;
+    for (let i = 0; i < n; i++) if (ids[i] === id) return i;
+    return -1;
+  }
+
+  // ---------- camera: viewer at the center, looks around 360 ----------
+  let yaw = 0.0, pitch = 0.02;
+  let fov = 78;
+  let vYaw = 0, vPitch = 0;
+
+  const W = () => cv.clientWidth, H = () => cv.clientHeight;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.floor(W() * dpr);
+    cv.height = Math.floor(H() * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  const glow = document.createElement('canvas');
+  (() => {
+    const S = 64; glow.width = S; glow.height = S;
+    const g = glow.getContext('2d');
+    const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    grd.addColorStop(0, 'rgba(255,250,235,1)');
+    grd.addColorStop(0.18, 'rgba(255,246,221,.55)');
+    grd.addColorStop(0.55, 'rgba(190,210,255,.12)');
+    grd.addColorStop(1, 'rgba(190,210,255,0)');
+    g.fillStyle = grd; g.fillRect(0, 0, S, S);
+  })();
+
+  function makeDot(rgb) {
+    const S = 32, c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    grd.addColorStop(0, "rgba(255,255,255,1)");
+    grd.addColorStop(0.20, "rgba(" + rgb + ",.95)");
+    grd.addColorStop(0.42, "rgba(" + rgb + ",.34)");
+    grd.addColorStop(0.74, "rgba(" + rgb + ",.07)");
+    grd.addColorStop(1, "rgba(" + rgb + ",0)");
+    g.fillStyle = grd; g.fillRect(0, 0, S, S);
+    return c;
+  }
+  const dotCool = makeDot("204,220,255");
+  const dotWarm = makeDot("255,245,222");
+
+  function hash01(i) {
+    let x = (Math.imul(i, 2654435761) ^ 0x9e3779b9) >>> 0;
+    x ^= x >>> 15; x = Math.imul(x, 2246822519) >>> 0;
+    x ^= x >>> 13; x = Math.imul(x, 3266489917) >>> 0;
+    x ^= x >>> 16;
+    return (x >>> 0) / 4294967296;
+  }
+
+  const meteors = [];
+  let nextMeteorAt = performance.now() + 11000;
+
+  function spawnMeteor(t, c) {
+    // 지금 보고 있는 방향 근처에서 시작 (하늘에 고정된 궤도)
+    let d0;
+    if (c) {
+      const ox = (Math.random() - 0.5) * 0.95;
+      const oy = (Math.random() - 0.5) * 0.62;
+      d0 = [c.fX + c.rX * ox + c.uX * oy, c.fY + c.rY * ox + c.uY * oy, c.fZ + c.rZ * ox + c.uZ * oy];
+      const L0 = Math.hypot(d0[0], d0[1], d0[2]) || 1;
+      d0 = [d0[0] / L0, d0[1] / L0, d0[2] / L0];
+    } else {
+      const u = Math.random() * 2 - 1;
+      const th = Math.random() * 6.283185;
+      const r = Math.sqrt(Math.max(0, 1 - u * u));
+      d0 = [Math.cos(th) * r, u, Math.sin(th) * r];
+    }
+    const a = [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5];
+    const dot = a[0] * d0[0] + a[1] * d0[1] + a[2] * d0[2];
+    let tv = [a[0] - d0[0] * dot, a[1] - d0[1] * dot, a[2] - d0[2] * dot];
+    const L = Math.hypot(tv[0], tv[1], tv[2]) || 1;
+    tv = [tv[0] / L, tv[1] / L, tv[2] / L];
+    meteors.push({
+      d0, tv, start: t,
+      dur: 1300 + Math.random() * 700,
+      arc: 0.28 + Math.random() * 0.20,
+      tail: 0.06 + Math.random() * 0.035,
+      lw: 1.2 + Math.random() * 0.9,
+    });
+  }
+
+  function drawMeteors(t, c) {
+    if (t > nextMeteorAt) {
+      spawnMeteor(t, c);
+      nextMeteorAt = t + 11000 + Math.random() * 13000;
+    }
+    for (let i = meteors.length - 1; i >= 0; i--) {
+      const m = meteors[i];
+      const k = (t - m.start) / m.dur;
+      if (k >= 1) { meteors.splice(i, 1); continue; }
+      const ang = m.arc * (1 - Math.pow(1 - k, 2.4));
+      const at = (a2) => {
+        const ca = Math.cos(a2), sa = Math.sin(a2);
+        return [m.d0[0] * ca + m.tv[0] * sa, m.d0[1] * ca + m.tv[1] * sa, m.d0[2] * ca + m.tv[2] * sa];
+      };
+      const hp = at(ang), tp = at(ang - m.tail);
+      const hz = hp[0] * c.fX + hp[1] * c.fY + hp[2] * c.fZ;
+      const tz = tp[0] * c.fX + tp[1] * c.fY + tp[2] * c.fZ;
+      if (hz < 0.12 || tz < 0.12) continue;
+      const hx = c.cx + (hp[0] * c.rX + hp[1] * c.rY + hp[2] * c.rZ) * (c.f / hz);
+      const hy = c.cy - (hp[0] * c.uX + hp[1] * c.uY + hp[2] * c.uZ) * (c.f / hz);
+      const tx = c.cx + (tp[0] * c.rX + tp[1] * c.rY + tp[2] * c.rZ) * (c.f / tz);
+      const ty = c.cy - (tp[0] * c.uX + tp[1] * c.uY + tp[2] * c.uZ) * (c.f / tz);
+      const a = Math.min(1, k / 0.18) * (1 - Math.max(0, (k - 0.55) / 0.45));
+      const g = ctx.createLinearGradient(tx, ty, hx, hy);
+      g.addColorStop(0, "rgba(255,250,236,0)");
+      g.addColorStop(0.7, "rgba(230,239,255," + (0.42 * a).toFixed(3) + ")");
+      g.addColorStop(1, "rgba(255,255,255," + (0.9 * a).toFixed(3) + ")");
+      ctx.strokeStyle = g;
+      ctx.lineWidth = m.lw;
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.globalAlpha = 0.42 * a;
+      ctx.drawImage(glow, hx - 9, hy - 9, 18, 18);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  const buckets = [[], [], [], [], []];
+
+  function project(t) {
+    const w = W(), h = H(), cx = w / 2, cy = h / 2;
+    const f = (h / 2) / Math.tan((fov * Math.PI) / 360);
+    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const fX = syaw * cp, fY = sp, fZ = cyaw * cp;
+    const rX = cyaw, rY = 0, rZ = -syaw;
+    const uX = -syaw * sp, uY = cp, uZ = -cyaw * sp;
+    const cam = { f, cx, cy, w, h, fX, fY, fZ, rX, rY, rZ, uX, uY, uZ };
+
+    ctx.fillStyle = "#04050a";
+    ctx.fillRect(0, 0, w, h);
+
+    const tw = t * 0.0018;
+
+    for (let k = 0; k < buckets.length; k++) buckets[k].length = 0;
+
+    const thr = Math.min(1, Math.max(0.12, 11000 / Math.max(1, n)));
+    let count = 0;
+
+    for (let i = 0; i < n; i++) {
+      const X = sx[i], Y = sy[i], Z = sz[i];
+      const zv = X * fX + Y * fY + Z * fZ;
+      if (zv < 0.06) { pd[i] = -1; continue; }
+
+      const r0 = hash01(ids[i]);
+      const b = br[i];
+      if (r0 > thr && b === 0 && !mn[i] && i !== hoverIdx) { pd[i] = -1; continue; }
+
+      const xv = X * rX + Y * rY + Z * rZ;
+      const yv = X * uX + Y * uY + Z * uZ;
+      const inv = f / zv;
+      const X2 = cx + xv * inv;
+      const Y2 = cy - yv * inv;
+      if (X2 < -24 || X2 > w + 24 || Y2 < -24 || Y2 > h + 24) { pd[i] = -1; continue; }
+      px[i] = X2; py[i] = Y2; pd[i] = zv;
+
+      const r = hash01(ids[i] ^ 0x5bf03635);
+      let a = (0.32 + 0.68 * Math.pow(r, 2.2)) * (0.55 + 0.45 * Math.min(1, 1.6 / zv));
+      if (Y < 0) a *= 0.5;
+      if (b > 0) a = Math.min(1, a + 0.55);
+      a = a > 1 ? 1 : a;
+
+      const twk = 0.94 + 0.06 * Math.sin(tw * 2.4 + (ids[i] % 89));
+      const size = Math.min(b > 0 ? 16 : 11, Math.max(3.0, 3.0 + r * 4.4) * (1.35 / zv) * (b > 0 ? 1.9 : 1) * twk);
+      const q = Math.min(4, (a * 5) | 0);
+      buckets[q].push(X2, Y2, size, r > 0.9 ? 1 : 0);
+      count++;
+    }
+
+    const alphas = [0.20, 0.34, 0.50, 0.70, 0.94];
+    for (let k = 0; k < buckets.length; k++) {
+      const arr = buckets[k];
+      if (!arr.length) continue;
+      ctx.globalAlpha = alphas[k];
+      for (let j = 0; j < arr.length; j += 4) {
+        const s = arr[j + 2];
+        ctx.drawImage(arr[j + 3] ? dotWarm : dotCool, arr[j] - s / 2, arr[j + 1] - s / 2, s, s);
+      }
+    }
+    ctx.globalAlpha = 1;
+    drawn = count;
+
+    for (let i = n - 1; i >= 0; i--) {
+      const b = br[i];
+      const hero = hash01(ids[i]) > 0.985;
+      if (b <= 0 && !hero && i !== hoverIdx) continue;
+      if (pd[i] < 0) continue;
+      const boost = 1 + Math.min(b, 24) * 0.06;
+      const size = Math.min(74, (b > 0 ? 24 : hero ? 13 : 10) + Math.min(b, 24) * 1.8) * boost * ((f / 700) * (1.3 / Math.max(0.7, pd[i])));
+      ctx.globalAlpha = Math.min(0.95, (b > 0 ? 0.52 : hero ? 0.16 : 0.0) + 0.30 + Math.min(b, 24) * 0.03);
+      ctx.drawImage(glow, px[i] - size / 2, py[i] - size / 2, size, size);
+    }
+    ctx.globalAlpha = 1;
+
+    if (hoverIdx >= 0 && pd[hoverIdx] > 0) {
+      ctx.beginPath();
+      ctx.arc(px[hoverIdx], py[hoverIdx], 9, 0, 6.2832);
+      ctx.strokeStyle = "rgba(255,246,221,.5)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 지평선: 위아래 감각
+    const hz = cy + f * Math.tan(Math.max(-1.15, Math.min(1.15, pitch)));
+    if (hz > -140 && hz < h + 140) {
+      const band = ctx.createLinearGradient(0, hz - 80, 0, hz + 80);
+      band.addColorStop(0, "rgba(120,150,215,0)");
+      band.addColorStop(0.5, "rgba(132,162,226,.11)");
+      band.addColorStop(1, "rgba(120,150,215,0)");
+      ctx.fillStyle = band;
+      ctx.fillRect(0, hz - 80, w, 160);
+
+      if (hz < h) {
+        const ground = ctx.createLinearGradient(0, hz + 10, 0, hz + Math.min(h, 560));
+        ground.addColorStop(0, "rgba(4,6,13,0)");
+        ground.addColorStop(0.45, "rgba(4,6,13,.42)");
+        ground.addColorStop(1, "rgba(2,3,7,.86)");
+        ctx.fillStyle = ground;
+        ctx.fillRect(0, hz + 10, w, h - hz - 10);
+      }
+    }
+
+    drawMeteors(t, cam);
+
+    const vg = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.30, cx, cy, Math.max(w, h) * 0.70);
+    vg.addColorStop(0, "rgba(4,5,10,0)");
+    vg.addColorStop(0.75, "rgba(4,5,10,.28)");
+    vg.addColorStop(1, "rgba(4,5,10,.86)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // ---------- shooting wish ----------
+  const shots = [];
+  function shoot(fromX, fromY, toX, toY, priv) {
+    shots.push({ x0: fromX, y0: fromY, x1: toX, y1: toY, start: performance.now(), dur: 820, priv });
+  }
+
+  function drawShots(t) {
+    for (let i = shots.length - 1; i >= 0; i--) {
+      const s = shots[i];
+      const k = Math.min(1, (t - s.start) / s.dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      const cx = s.x0 + (s.x1 - s.x0) * e;
+      const cy = s.y0 + (s.y1 - s.y0) * e - Math.sin(Math.PI * e) * 26;
+      const tail = 0.28;
+      const kt = Math.max(0, e - tail);
+      const tx = s.x0 + (s.x1 - s.x0) * kt;
+      const ty = s.y0 + (s.y1 - s.y0) * kt - Math.sin(Math.PI * kt) * 26;
+
+      const g = ctx.createLinearGradient(tx, ty, cx, cy);
+      g.addColorStop(0, 'rgba(255,246,221,0)');
+      g.addColorStop(1, s.priv ? 'rgba(200,214,255,.55)' : 'rgba(255,250,236,.95)');
+      ctx.strokeStyle = g;
+      ctx.lineWidth = s.priv ? 1 : 1.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(cx, cy); ctx.stroke();
+
+      const gs = s.priv ? 10 : 20;
+      ctx.globalAlpha = s.priv ? 0.5 : 0.9;
+      ctx.drawImage(glow, cx - gs / 2, cy - gs / 2, gs, gs);
+      ctx.globalAlpha = 1;
+
+      if (k >= 1) {
+        if (!s.priv) pulse(s.x1, s.y1);
+        shots.splice(i, 1);
+      }
+    }
+  }
+
+  const pulses = [];
+  function pulse(x, y) { pulses.push({ x, y, start: performance.now() }); }
+  function drawPulses(t) {
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const p = pulses[i];
+      const k = Math.min(1, (t - p.start) / 900);
+      if (k >= 1) { pulses.splice(i, 1); continue; }
+      const r = 6 + k * 46;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 6.2832);
+      ctx.strokeStyle = 'rgba(255,246,221,' + (0.5 * (1 - k)).toFixed(3) + ')';
+      ctx.lineWidth = 1.5; ctx.stroke();
+    }
+  }
+
+  function frame(t) {
+    if (!dragging) {
+      yaw += vYaw; pitch += vPitch;
+      vYaw *= 0.94; vPitch *= 0.94;
+      if (Math.abs(vYaw) < 1e-5) vYaw = 0;
+      if (Math.abs(vPitch) < 1e-5) vPitch = 0;
+    }
+    pitch = Math.max(-1.45, Math.min(1.45, pitch));
+    project(t);
+    drawShots(t);
+    drawPulses(t);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- pointer: look around ----------
+  let dragging = false, moved = 0, lastX = 0, lastY = 0, downX = 0, downY = 0;
+  let pointers = new Map();
+  let pinchStart = 0, pinchFov = 0;
+
+  cv.addEventListener('pointerdown', (e) => {
+    if (wishSheet.classList.contains("on")) closeWishSheet();
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchStart = Math.hypot(a.x - b.x, a.y - b.y);
+      pinchFov = fov;
+      dragging = false;
+      return;
+    }
+    dragging = true; moved = 0;
+    lastX = downX = e.clientX; lastY = downY = e.clientY;
+    vYaw = vPitch = 0;
+    cv.classList.add('dragging');
+    cv.setPointerCapture(e.pointerId);
+  });
+
+  cv.addEventListener('pointermove', (e) => {
+    const p = pointers.get(e.pointerId);
+    if (p) { p.x = e.clientX; p.y = e.clientY; }
+
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchStart > 0) fov = Math.max(18, Math.min(100, pinchFov * (pinchStart / d)));
+      return;
+    }
+
+    if (dragging) {
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      moved += Math.abs(dx) + Math.abs(dy);
+      const k = (fov / 78) * 0.0034;
+      yaw -= dx * k;
+      pitch += dy * k;
+      pitch = Math.max(-1.45, Math.min(1.45, pitch));
+      vYaw = -dx * k * 0.12;
+      vPitch = dy * k * 0.12;
+      hideTip();
+      return;
+    }
+    if (e.pointerType === "mouse") hoverAt(e.clientX, e.clientY);
+  });
+
+  let wsId = 0, wsMine = false;
+  function setCount(n) {
+    wsCount.textContent = n > 0 ? n + "명이 이 소원을 같이 응원하고 있어요!" : "";
+  }
+  function closeWishSheet() { wishSheet.classList.remove("on"); wsId = 0; }
+
+  async function openWishSheet(i) {
+    if (i < 0) return;
+    const id = ids[i];
+    wsId = id;
+    wsMine = !!mn[i];
+    wsBright.style.display = wsMine ? "none" : "";
+    wsBright.disabled = wsMine;
+    wsBright.textContent = "같이 빛내기";
+    wsCount.textContent = "";
+    const cached = cache.get(id);
+    wsText.textContent = cached || SECRET_TEXT;
+    wishSheet.classList.add("on");
+    hideTip();
+    if (!cached) {
+      try {
+        const r = await fetch("/api/star/" + id);
+        const j = await r.json();
+        const text = j.priv && !j.mine ? SECRET_TEXT : (j.text || SECRET_TEXT);
+        cache.set(id, text);
+        if (wsId === id) {
+          wsText.textContent = text;
+          setCount(j.bright || 0);
+          if (j.voted) { wsBright.disabled = true; wsBright.textContent = "응원했어요"; }
+        }
+      } catch {}
+    }
+  }
+
+  wsClose.addEventListener("click", closeWishSheet);
+  wsBright.addEventListener("click", async () => {
+    const id = wsId;
+    if (!id) return;
+    wsBright.disabled = true;
+    try {
+      const r = await fetch("/api/brighten", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, on: true }),
+      });
+      const j = await r.json();
+      if (typeof j.bright === "number") { const k = indexOfId(id); if (k >= 0) br[k] = Math.min(255, j.bright); }
+      if (j.bright > 0) {
+        const k = indexOfId(id);
+        if (k >= 0 && pd[k] > 0) pulse(px[k], py[k]);
+        toast("해당 소원을 밝게 비추었어요");
+        setCount(j.bright);
+        wsBright.disabled = true;
+        wsBright.textContent = "응원했어요";
+        closeWishSheet();
+      }
+    } catch {}
+  });
+
+  function endPointer(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchStart = 0;
+    if (dragging) {
+      dragging = false;
+      cv.classList.remove('dragging');
+      if (moved < 6 && Math.hypot(e.clientX - downX, e.clientY - downY) < 6) {
+        openWishSheet(pick(e.clientX, e.clientY));
+      }
+    }
+  }
+  cv.addEventListener('pointerup', endPointer);
+  cv.addEventListener('pointercancel', endPointer);
+  cv.addEventListener('pointerleave', () => { if (!dragging) { hideTip(); hoverIdx = -1; cv.classList.remove('over'); } });
+
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    fov = Math.max(18, Math.min(100, fov * Math.exp(e.deltaY * 0.0009)));
+  }, { passive: false });
+
+  // ---------- hover ----------
+  let hoverIdx = -1, tipTimer = 0, tipFor = -1, tipText = '';
+  const cache = new Map();
+
+  function pick(mx, my) {
+    let best = -1, bestD = 15 * 15, bestZ = Infinity;
+    for (let i = 0; i < n; i++) {
+      const d = pd[i]; if (d < 0) continue;
+      const dx = px[i] - mx, dy = py[i] - my;
+      const dd = dx * dx + dy * dy;
+      if (dd < bestD) { bestD = dd; best = i; bestZ = d; }
+      else if (dd < 60 && d < bestZ - 0.35) { best = i; bestZ = d; }
+    }
+    return best;
+  }
+
+  function hoverAt(mx, my) {
+    const i = pick(mx, my);
+    if (i === hoverIdx) { if (i >= 0) placeTip(mx, my); return; }
+    hoverIdx = i;
+    cv.classList.toggle('over', i >= 0);
+    if (i < 0) { hideTip(); return; }
+    placeTip(mx, my);
+    const id = ids[i];
+    if (tipFor === id) { showTip(); return; }
+    tipFor = id;
+    tipText = '';
+    tip.classList.remove('on');
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => loadTip(id), 70);
+  }
+
+  async function loadTip(id) {
+    if (cache.has(id)) { tipText = cache.get(id); showTip(); return; }
+    try {
+      const r = await fetch('/api/star/' + id, { headers: { 'accept': 'application/json' } });
+      const j = await r.json();
+      const text = j.priv && !j.mine ? SECRET_TEXT : (j.text || SECRET_TEXT);
+      cache.set(id, text);
+      if (tipFor === id) { tipText = text; showTip(); }
+    } catch {}
+  }
+
+  function placeTip(mx, my) {
+    const pad = 12;
+    const w = tip.offsetWidth || 220, h = tip.offsetHeight || 40;
+    let x = mx + 14, y = my - h - 14;
+    if (x + w > innerWidth - pad) x = mx - w - 14;
+    if (x < pad) x = pad;
+    if (y < pad) y = my + 18;
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+  }
+
+  function showTip() {
+    if (!tipText) return;
+    tip.textContent = tipText;
+    tip.classList.add('on');
+  }
+  function hideTip() {
+    tip.classList.remove('on');
+    tipFor = -1;
+    tipText = '';
+  }
+
+  // ---------- click: brighten ----------
+  async function clickAt(mx, my) {
+    const i = pick(mx, my);
+    if (i < 0) return;
+    if (mn[i]) { if (pd[i] > 0) pulse(px[i], py[i]); return; }
+    const id = ids[i];
+    try {
+      const r = await fetch('/api/brighten', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const j = await r.json();
+      if (typeof j.bright === 'number') { const k = indexOfId(id); if (k >= 0) br[k] = Math.min(255, j.bright); }
+      if (j.on) { const k = indexOfId(id); if (k >= 0 && pd[k] > 0) pulse(px[k], py[k]); toast("해당 소원을 밝게 비추었어요"); }
+    } catch {}
+  }
+
+  // ---------- bar ----------
+  let isPrivate = false;
+  const toastTop = (msg) => {
+    toastTopEl.textContent = msg;
+    toastTopEl.classList.add("on");
+    clearTimeout(toastTopEl._t);
+    toastTopEl._t = setTimeout(() => toastTopEl.classList.remove("on"), 4200);
+  };
+
+  const toast = (msg) => {
+    toastEl.textContent = msg;
+    toastEl.classList.add('on');
+    clearTimeout(toastEl._t);
+    toastEl._t = setTimeout(() => toastEl.classList.remove('on'), 3600);
+  };
+
+  // ---------- live activity ----------
+  let lastFeed = null;
+
+  function paintFeed() {
+    if (!lastFeed) { activityEl.classList.remove("on"); return; }
+    let text = "해당 장소에서 마지막으로 누군가가";
+    if (lastFeed.priv) {
+      text += "\n소원을 남겼어요.";
+    } else {
+      const t = String(lastFeed.text || "").trim();
+      const short = t.length > 28 ? t.slice(0, 28) + "…" : t;
+      text += "\n'" + short + "'\n라고 소원을 남겼어요.";
+    }
+    activityEl.textContent = text;
+    activityEl.classList.add("on");
+  }
+
+  function pushFeed(item) {
+    if (!item) return;
+    lastFeed = item;
+    paintFeed();
+  }
+
+  document.addEventListener("pointerdown", (e) => {
+    if (sheetEl.classList.contains("on") && !sheetEl.contains(e.target) && !sendBtn.contains(e.target)) sheetEl.classList.remove("on");
+  }, true);
+
+  lockBtn.addEventListener('click', () => {
+    isPrivate = !isPrivate;
+    bar.classList.toggle('private', isPrivate);
+    lockBtn.setAttribute('aria-pressed', isPrivate ? 'true' : 'false');
+    toast(isPrivate ? TOAST_PRIVATE : TOAST_PUBLIC);
+    input.focus();
+  });
+
+  const syncSend = () => {
+    const empty = input.value.trim().length === 0;
+    bar.classList.toggle("empty", empty);
+    sendBtn.setAttribute("aria-label", empty ? "사이트 정보" : "보내기");
+  };
+  input.addEventListener("input", syncSend);
+  syncSend();
+
+  let sending = false;
+  async function submit() {
+    const text = input.value.trim();
+    if (!text || sending) return;
+    sending = true;
+    input.value = '';
+    syncSend();
+    const priv = isPrivate;
+    const rect = input.getBoundingClientRect();
+    const fromX = rect.right - 6, fromY = rect.top + rect.height / 2;
+
+    try {
+      const r = await fetch('/api/wish', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text, priv, cid, yaw, pitch }),
+      });
+      if (r.status === 429) { toast(TOAST_LIMIT); return; }
+      const j = await r.json();
+      if (!j.id) return;
+      if (indexOfId(j.id) < 0) add(j.id, j.x, j.y, j.z, 0, priv ? 1 : 0, 1);
+      const k = indexOfId(j.id);
+      // 별의 3D 좌표를 지금 카메라로 직접 투영해 도착 지점을 정확히 맞춘다
+      const cp2 = Math.cos(pitch), sp2 = Math.sin(pitch);
+      const fX2 = Math.sin(yaw) * cp2, fY2 = sp2, fZ2 = Math.cos(yaw) * cp2;
+      const rX2 = Math.cos(yaw), rZ2 = -Math.sin(yaw);
+      const uX2 = -Math.sin(yaw) * sp2, uY2 = cp2, uZ2 = -Math.cos(yaw) * sp2;
+      const zv2 = j.x * fX2 + j.y * fY2 + j.z * fZ2;
+      let tx, ty;
+      if (zv2 > 0.15) {
+        const fv = (H() / 2) / Math.tan((fov * Math.PI) / 360);
+        tx = W() / 2 + (j.x * rX2 + j.z * rZ2) * (fv / zv2);
+        ty = H() / 2 - (j.x * uX2 + j.y * uY2 + j.z * uZ2) * (fv / zv2);
+      } else {
+        tx = W() / 2; ty = H() * 0.32;
+      }
+      shoot(fromX, fromY, tx, ty, priv);
+      if (j.total) toastTop(j.total + "번째 소원, 꼭 행복이란 이름으로 돌아올거예요!");
+    } catch {} finally { sending = false; }
+  }
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    submit();
+  });
+  sendBtn.addEventListener("click", (e) => {
+    if (bar.classList.contains("empty")) { e.stopPropagation(); sheetEl.classList.toggle("on"); return; }
+    submit();
+  });
+
+  // ---------- data ----------
+  async function load() {
+    try {
+      const r = await fetch('/api/stars?limit=60000');
+      const j = await r.json();
+      for (const s of j.stars) add(s[0], s[1], s[2], s[3], s[4], s[5], s[6]);
+      const rr = await fetch("/api/recent?limit=1");
+      const rj = await rr.json();
+      if (rj.items && rj.items.length) { lastFeed = { priv: rj.items[0].priv, text: rj.items[0].text }; paintFeed(); }
+    } catch {}
+  }
+  load();
+
+  const es = new EventSource('/api/stream');
+  es.addEventListener('star', (e) => {
+    const j = JSON.parse(e.data);
+    if (indexOfId(j.id) < 0) add(j.id, j.x, j.y, j.z, j.bright || 0, j.priv ? 1 : 0, 0);
+    pushFeed({ ts: Date.now(), priv: j.priv, text: j.text });
+  });
+  es.addEventListener('bulk', (e) => {
+    const j = JSON.parse(e.data);
+    for (const s of j.stars) add(s.id, s.x, s.y, s.z, 0, 0, 0);
+    if (j.stars.length) { const last = j.stars[j.stars.length - 1]; pushFeed({ ts: Date.now(), priv: 0, text: last.text }); }
+  });
+  es.addEventListener('bright', (e) => {
+    const j = JSON.parse(e.data);
+    const k = indexOfId(j.id);
+    if (k >= 0) br[k] = Math.min(255, j.bright);
+  });
+
+  window.__sky = {
+    count: () => n,
+    drawn: () => drawn,
+    screenOf: (id) => { const i = indexOfId(id); return i >= 0 && pd[i] > 0 ? { x: px[i], y: py[i], z: pd[i] } : null; },
+    sample: () => { for (let i = 0; i < n; i++) if (pd[i] > 0 && !mn[i]) return { id: ids[i], x: px[i], y: py[i] }; return null; },
+    view: () => ({ yaw, pitch, fov }),
+    meteor: () => spawnMeteor(performance.now(), { fX: Math.sin(yaw) * Math.cos(pitch), fY: Math.sin(pitch), fZ: Math.cos(yaw) * Math.cos(pitch), rX: Math.cos(yaw), rY: 0, rZ: -Math.sin(yaw), uX: -Math.sin(yaw) * Math.sin(pitch), uY: Math.cos(pitch), uZ: -Math.cos(yaw) * Math.sin(pitch) }),
+  };
+})();
+</script>
+</body>
+</html>

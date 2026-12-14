@@ -1,0 +1,13 @@
+# 비밀·런타임 데이터
+data/
+config.json
+.env
+.cloudflared/
+logs/
+run/
+bin/
+
+# 의존성
+node_modules/
+*.log
+.DS_Store

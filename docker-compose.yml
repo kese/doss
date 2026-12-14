@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sky
+      POSTGRES_USER: sky
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on: [db]
+    environment:
+      DATABASE_URL: postgres://sky:${POSTGRES_PASSWORD}@db:5432/sky
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set in .env}
+      IP_SALT: ${IP_SALT:?set in .env}
+    ports:
+      - "8787:8787"
+volumes:
+  pgdata:
