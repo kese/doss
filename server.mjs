@@ -100,7 +100,6 @@ function loadBlocks() {
 
 const blockedIp = loadBlocks();
 const abuse = new Map();   // ip -> { hits: [ts], scans: [ts] }
-const blockHistory = new Map(); // ip -> count (recent 7d, loaded lazily from log)
 
 function saveBlocks() {
   try {
@@ -116,9 +115,22 @@ function logLine(obj) {
   } catch {}
 }
 
+const BLOCK_COUNTS = BLOCK_FILE.replace(/\.json$/, '') + '-counts.json';
+function loadBlockCounts() {
+  try { return new Map(Object.entries(JSON.parse(fs.readFileSync(BLOCK_COUNTS, 'utf8')))); } catch { return new Map(); }
+}
+const blockCounts = loadBlockCounts(); // ip -> { n, last }
+function saveBlockCounts() {
+  try { fs.writeFileSync(BLOCK_COUNTS, JSON.stringify(Object.fromEntries(blockCounts))); } catch {}
+}
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+
 function escalateMs(ip) {
-  const prior = blockHistory.get(ip) || 0;
-  blockHistory.set(ip, prior + 1);
+  const nowMs = Date.now();
+  const prev = blockCounts.get(ip);
+  const prior = prev && nowMs - prev.last < WEEK_MS ? prev.n : 0;
+  blockCounts.set(ip, { n: prior + 1, last: nowMs });
+  saveBlockCounts();
   if (prior === 0) return BLOCK_MS;
   if (prior === 1) return 24 * 3600 * 1000;
   if (prior === 2) return 72 * 3600 * 1000;
@@ -128,6 +140,9 @@ function escalateMs(ip) {
 function noteAbuse(ip, status, pathName) {
   if (!ip || ip === '127.0.0.1' || ip === '::1') return;
   const now = Date.now();
+  // 이미 차단 중인 IP의 요청은 다시 집계하지 않는다(차단 중 스캔이 재차단을 연쇄 유발하는 것 방지).
+  const cur = blockedIp.get(ip);
+  if (cur && cur.until > now) return;
   let a = abuse.get(ip);
   if (!a) { a = { hits: [], scans: [] }; abuse.set(ip, a); }
   const cut = now - ABUSE_WINDOW_MS;
