@@ -133,9 +133,9 @@ function escalateMs(ip) {
   saveBlockCounts();
   if (prior === 0) return BLOCK_MS;
   if (prior === 1) return 24 * 3600 * 1000;
-  if (prior === 2) return 72 * 3600 * 1000;
-  return MAX_BLOCK_MS;
+  return 0; // 3번째 차단부터 영구(기한 없음)
 }
+const PERM_UNTIL = 4102444800000; // 2100-01-01 (영구 차단 표시용)
 
 function noteAbuse(ip, status, pathName) {
   if (!ip || ip === '127.0.0.1' || ip === '::1') return;
@@ -152,10 +152,13 @@ function noteAbuse(ip, status, pathName) {
   if (SCAN_RE.test(pathName)) a.scans.push(now);
   if (a.hits.length >= FOURXX_LIMIT || a.scans.length >= SCAN_LIMIT) {
     const ms = escalateMs(ip);
-    blockedIp.set(ip, { until: now + ms, sec: Math.round(ms / 1000), reason: a.scans.length >= SCAN_LIMIT ? 'scans' : '4xx' });
+    const perm = ms === 0;
+    const until = perm ? PERM_UNTIL : now + ms;
+    const reason = a.scans.length >= SCAN_LIMIT ? 'scans' : '4xx';
+    blockedIp.set(ip, { until, sec: perm ? 0 : Math.round(ms / 1000), perm: perm || undefined, reason });
     abuse.delete(ip);
     saveBlocks();
-    logLine({ t: Math.floor(now / 1000), ev: 'block', ip, sec: Math.round(ms / 1000), reason: a.scans.length >= SCAN_LIMIT ? 'scans' : '4xx' });
+    logLine({ t: Math.floor(now / 1000), ev: 'block', ip, sec: perm ? 0 : Math.round(ms / 1000), perm: perm || undefined, reason });
   }
 }
 
@@ -507,7 +510,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const blockedUntil = blockedIp.get(rawIp)?.until || 0;
     if (blockedUntil > Date.now() && p !== '/healthz') {
-      const sec = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 1000));
+      const sec = blockedIp.get(rawIp)?.perm ? 86400 : Math.max(1, Math.ceil((blockedUntil - Date.now()) / 1000));
       res.setHeader('retry-after', String(sec));
       return json(res, 429, { error: 'blocked', retryAfter: sec });
     }
