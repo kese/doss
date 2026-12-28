@@ -123,7 +123,7 @@ const blockCounts = loadBlockCounts(); // ip -> { n, last }
 function saveBlockCounts() {
   try { fs.writeFileSync(BLOCK_COUNTS, JSON.stringify(Object.fromEntries(blockCounts))); } catch {}
 }
-const WEEK_MS = 7 * 24 * 3600 * 1000;
+const WEEK_MS = 30 * 24 * 3600 * 1000;
 
 function escalateMs(ip) {
   const nowMs = Date.now();

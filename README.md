@@ -96,7 +96,7 @@ X-Webhook-Secret: <WEBHOOK_SECRET>
 ## 감시·자동 차단 (week.im 과 동일한 규칙 기반)
 
 - 앱이 접근 로그를 `logs/access.log` (JSON 라인)에 남기고, 컨테이너 밖으로 `./logs` 볼륨으로 노출
-- 앱 내부 자동 차단: 1시간에 4xx 150건 또는 스캔 경로 30건이면 해당 IP를 8시간 차단(429). 2번째 차단은 24시간, 3번째부터는 영구 차단(재공격 누적 기준 7일). `logs/ip-blocks.json` 에 저장
+- 앱 내부 자동 차단: 1시간에 4xx 150건 또는 스캔 경로 30건이면 해당 IP를 8시간 차단(429). 2번째 차단은 24시간, 3번째부터는 영구 차단(재공격 누적 기준 30일). `logs/ip-blocks.json` 에 저장
 - `doss-watch.timer` (5분): 5xx 급증, 스캔 급증, 단일 IP 폭주, SSH 인증 실패, 핵심 파일 변조(FIM), 백업 신선도, 컨테이너/터널 상태, 디스크, healthz 확인 후 텔레그램 알림
 - `doss-watch-deadman.timer` (10분): 감시가 20분 이상 멈추면 경고
 - 상태 파일: `/home/ubuntu/.hermes/state/doss-watch.json`
