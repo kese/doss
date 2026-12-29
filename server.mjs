@@ -84,9 +84,9 @@ const BLOCK_MS = 8 * 3600 * 1000;
 const MAX_BLOCK_MS = 7 * 24 * 3600 * 1000;
 
 function clientIp(req) {
-  const raw = req.headers['cf-connecting-ip'] ||
-    String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
-    req.socket.remoteAddress || '';
+  // Cloudflare Tunnel 이 강제로 채우는 CF-Connecting-IP 만 신뢰한다.
+  // X-Forwarded-For 는 클라이언트가 임의로 넣을 수 있어 위조 가능하므로 사용하지 않는다.
+  const raw = req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '';
   return String(raw).replace(/^::ffff:/, '');
 }
 
@@ -124,6 +124,25 @@ function saveBlockCounts() {
   try { fs.writeFileSync(BLOCK_COUNTS, JSON.stringify(Object.fromEntries(blockCounts))); } catch {}
 }
 const WEEK_MS = 30 * 24 * 3600 * 1000;
+
+// 만료된 차단/오래된 집계를 주기적으로 정리해 메모리와 상태 파일이 무한히 커지지 않게 한다.
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, v] of blockedIp) {
+    if (!v.perm && v.until <= now) blockedIp.delete(ip);
+  }
+  const cut = now - ABUSE_WINDOW_MS;
+  for (const [ip, a] of abuse) {
+    a.hits = a.hits.filter((t) => t > cut);
+    a.scans = a.scans.filter((t) => t > cut);
+    if (!a.hits.length && !a.scans.length) abuse.delete(ip);
+  }
+  for (const [ip, c] of blockCounts) {
+    if (!c || now - (c.last || 0) > WEEK_MS) blockCounts.delete(ip);
+  }
+  saveBlocks();
+  saveBlockCounts();
+}, 10 * 60 * 1000).unref();
 
 function escalateMs(ip) {
   const nowMs = Date.now();
@@ -164,11 +183,7 @@ function noteAbuse(ip, status, pathName) {
 
 // ---------- helpers ----------
 function ipOf(req) {
-  const raw =
-    req.headers['cf-connecting-ip'] ||
-    (req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
-    req.socket.remoteAddress ||
-    '';
+  const raw = req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '';
   return crypto.createHash('sha256').update(IP_SALT + raw).digest('hex').slice(0, 32);
 }
 
