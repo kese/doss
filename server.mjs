@@ -79,7 +79,7 @@ const BLOCK_FILE = process.env.BLOCK_FILE || '/app/logs/ip-blocks.json';
 const SCAN_RE = /(wp-admin|wp-login|\/\.env|\/\.git\/|phpmyadmin|\/\.\.\/|\/etc\/passwd|union\s+select|wrangler\.toml|vercel\.json|serviceaccount\/token|\.aws|\.ssh|\.s3cfg|\.zsh_history)/i;
 const ABUSE_WINDOW_MS = 60 * 60 * 1000;
 const FOURXX_LIMIT = 150;
-const SCAN_LIMIT = 30;
+const SCAN_LIMIT = 2;
 const BLOCK_MS = 8 * 3600 * 1000;
 const MAX_BLOCK_MS = 7 * 24 * 3600 * 1000;
 
