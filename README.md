@@ -75,7 +75,7 @@ X-Webhook-Secret: <WEBHOOK_SECRET>
 - 별 클릭 = 밝히기. IP당 별 하나에 1회, 다시 클릭하면 취소
 - 자물쇠 모드 = 나만 보기. 남이 그 별에 호버하면 고정 문구만 보인다
 - 밝기는 모든 접속자에게 SSE로 즉시 반영
-- IP는 `CF-Connecting-IP` → `X-Forwarded-For` → socket 순으로 읽고 `IP_SALT` 로 해시해 저장
+- IP는 Cloudflare Tunnel이 강제 설정하는 `CF-Connecting-IP` 만 신뢰한다(없으면 소켓 주소). `X-Forwarded-For` 는 위조 가능하므로 쓰지 않는다. 저장 시 `IP_SALT` 로 해시
 
 ## 운영 구조 (2026-12-14 이관 후)
 
