@@ -151,8 +151,7 @@ function escalateMs(ip) {
   blockCounts.set(ip, { n: prior + 1, last: nowMs });
   saveBlockCounts();
   if (prior === 0) return BLOCK_MS;
-  if (prior === 1) return 24 * 3600 * 1000;
-  return 0; // 3번째 차단부터 영구(기한 없음)
+  return 0; // 8시간 차단 후 재시도(2번째)부터 영구(기한 없음)
 }
 const PERM_UNTIL = 4102444800000; // 2100-01-01 (영구 차단 표시용)
 
